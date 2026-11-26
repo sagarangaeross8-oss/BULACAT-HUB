@@ -1,0 +1,729 @@
+
+--[[
+ PUFF HUB | NAVY BLUE EDITION
+ Standalone UI source
+ Version 1.0
+ UI / visual controls build
+]]
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UIS = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+-- Cleanup previous version
+pcall(function()
+    local old = playerGui:FindFirstChild("PUFF_HUB")
+    if old then old:Destroy() end
+end)
+
+-- Theme
+local Theme = {
+    Background = Color3.fromRGB(4, 9, 23),
+    Panel = Color3.fromRGB(8, 19, 42),
+    Card = Color3.fromRGB(12, 29, 59),
+    CardHover = Color3.fromRGB(18, 42, 82),
+    Blue = Color3.fromRGB(0, 115, 255),
+    Cyan = Color3.fromRGB(65, 205, 255),
+    White = Color3.fromRGB(240, 247, 255),
+    Muted = Color3.fromRGB(143, 170, 205),
+    Green = Color3.fromRGB(50, 230, 160),
+    Red = Color3.fromRGB(255, 75, 90)
+}
+
+local function Create(class, props, parent)
+    local obj = Instance.new(class)
+    for k, v in pairs(props) do
+        obj[k] = v
+    end
+    obj.Parent = parent
+    return obj
+end
+
+local function Corner(obj, radius)
+    Create("UICorner", {
+        CornerRadius = UDim.new(0, radius)
+    }, obj)
+end
+
+local function Stroke(obj, color, thickness)
+    Create("UIStroke", {
+        Color = color,
+        Thickness = thickness or 1,
+        Transparency = 0.15
+    }, obj)
+end
+
+local function Tween(obj, props, time)
+    TweenService:Create(
+        obj,
+        TweenInfo.new(time or 0.2, Enum.EasingStyle.Quad,
+        Enum.EasingDirection.Out),
+        props
+    ):Play()
+end
+
+local function Label(parent, text, size, color)
+    return Create("TextLabel", {
+        BackgroundTransparency = 1,
+        Text = text,
+        TextSize = size,
+        Font = Enum.Font.Gotham,
+        TextColor3 = color or Theme.White,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        Size = UDim2.new(1, 0, 1, 0)
+    }, parent)
+end
+
+-- Screen GUI
+local gui = Create("ScreenGui", {
+    Name = "PUFF_HUB",
+    ResetOnSpawn = false,
+    IgnoreGuiInset = true,
+    DisplayOrder = 999,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+}, playerGui)
+
+-- Main window
+local main = Create("Frame", {
+    Name = "Window",
+    Size = UDim2.new(0.86, 0, 0.76, 0),
+    Position = UDim2.new(0.07, 0, 0.12, 0),
+    BackgroundColor3 = Theme.Background,
+    BorderSizePixel = 0,
+    Visible = true
+}, gui)
+
+Corner(main, 14)
+Stroke(main, Theme.Blue, 2)
+
+Create("UISizeConstraint", {
+    MinSize = Vector2.new(320, 370),
+    MaxSize = Vector2.new(800, 650)
+}, main)
+
+-- Header
+local header = Create("Frame", {
+    Name = "Header",
+    Size = UDim2.new(1, 0, 0, 52),
+    BackgroundColor3 = Theme.Panel,
+    BorderSizePixel = 0
+}, main)
+
+Corner(header, 12)
+
+local title = Create("TextLabel", {
+    BackgroundTransparency = 1,
+    Position = UDim2.new(0, 15, 0, 0),
+    Size = UDim2.new(0.65, 0, 1, 0),
+    Text = "♛  PUFF HUB",
+    Font = Enum.Font.GothamBold,
+    TextSize = 21,
+    TextColor3 = Theme.Cyan,
+    TextXAlignment = Enum.TextXAlignment.Left
+}, header)
+
+local subtitle = Create("TextLabel", {
+    BackgroundTransparency = 1,
+    Position = UDim2.new(0, 15, 0, 32),
+    Size = UDim2.new(0.7, 0, 0, 14),
+    Text = "NAVY EDITION  •  UI BUILD",
+    Font = Enum.Font.Gotham,
+    TextSize = 9,
+    TextColor3 = Theme.Muted,
+    TextXAlignment = Enum.TextXAlignment.Left
+}, header)
+
+local minimize = Create("TextButton", {
+    Size = UDim2.fromOffset(32, 30),
+    Position = UDim2.new(1, -74, 0, 10),
+    BackgroundColor3 = Theme.Card,
+    Text = "—",
+    TextSize = 17,
+    Font = Enum.Font.GothamBold,
+    TextColor3 = Theme.White,
+    AutoButtonColor = false
+}, header)
+Corner(minimize, 8)
+
+local close = Create("TextButton", {
+    Size = UDim2.fromOffset(32, 30),
+    Position = UDim2.new(1, -38, 0, 10),
+    BackgroundColor3 = Color3.fromRGB(80, 24, 45),
+    Text = "×",
+    TextSize = 23,
+    Font = Enum.Font.GothamBold,
+    TextColor3 = Theme.White,
+    AutoButtonColor = false
+}, header)
+Corner(close, 8)
+
+-- Sidebar
+local sidebar = Create("Frame", {
+    Name = "Sidebar",
+    Position = UDim2.new(0, 9, 0, 61),
+    Size = UDim2.new(0, 116, 1, -70),
+    BackgroundColor3 = Theme.Panel,
+    BorderSizePixel = 0
+}, main)
+Corner(sidebar, 10)
+
+Create("UIPadding", {
+    PaddingTop = UDim.new(0, 8),
+    PaddingLeft = UDim.new(0, 6),
+    PaddingRight = UDim.new(0, 6)
+}, sidebar)
+
+Create("UIListLayout", {
+    Padding = UDim.new(0, 5),
+    SortOrder = Enum.SortOrder.LayoutOrder
+}, sidebar)
+
+-- Content area
+local content = Create("Frame", {
+    Name = "Content",
+    Position = UDim2.new(0, 134, 0, 61),
+    Size = UDim2.new(1, -143, 1, -70),
+    BackgroundTransparency = 1
+}, main)
+
+local pages = {}
+local tabButtons = {}
+local currentPage
+
+-- Notifications
+local toastHolder = Create("Frame", {
+    Name = "Notifications",
+    BackgroundTransparency = 1,
+    Position = UDim2.new(1, -260, 0, 15),
+    Size = UDim2.fromOffset(245, 150)
+}, gui)
+
+Create("UIListLayout", {
+    Padding = UDim.new(0, 7),
+    SortOrder = Enum.SortOrder.LayoutOrder,
+    VerticalAlignment = Enum.VerticalAlignment.Top
+}, toastHolder)
+
+local function Notify(message)
+    local toast = Create("Frame", {
+        Size = UDim2.new(1, 0, 0, 48),
+        BackgroundColor3 = Theme.Panel,
+        BackgroundTransparency = 0.05
+    }, toastHolder)
+    Corner(toast, 9)
+    Stroke(toast, Theme.Blue, 1)
+
+    local text = Create("TextLabel", {
+        BackgroundTransparency = 1,
+        Position = UDim2.new(0, 12, 0, 0),
+        Size = UDim2.new(1, -22, 1, 0),
+        Text = "✦  " .. message,
+        Font = Enum.Font.GothamMedium,
+        TextSize = 12,
+        TextColor3 = Theme.White,
+        TextWrapped = true,
+        TextXAlignment = Enum.TextXAlignment.Left
+    }, toast)
+
+    toast.BackgroundTransparency = 1
+    Tween(toast, {BackgroundTransparency = 0.05}, 0.15)
+
+    task.delay(3, function()
+        if toast and toast.Parent then
+            Tween(toast, {BackgroundTransparency = 1}, 0.2)
+            task.wait(0.2)
+            toast:Destroy()
+        end
+    end)
+end
+
+-- Page creation
+local function Page(name)
+    local page = Create("ScrollingFrame", {
+        Name = name,
+        Size = UDim2.new(1, 0, 1, 0),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 3,
+        ScrollBarImageColor3 = Theme.Blue,
+        CanvasSize = UDim2.new(0, 0, 0, 0),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        Visible = false
+    }, content)
+
+    Create("UIPadding", {
+        PaddingBottom = UDim.new(0, 10),
+        PaddingRight = UDim.new(0, 5)
+    }, page)
+
+    Create("UIListLayout", {
+        Padding = UDim.new(0, 8),
+        SortOrder = Enum.SortOrder.LayoutOrder
+    }, page)
+
+    pages[name] = page
+    return page
+end
+
+local function ShowPage(name)
+    for pageName, page in pairs(pages) do
+        page.Visible = pageName == name
+    end
+
+    for tabName, button in pairs(tabButtons) do
+        local active = tabName == name
+        button.BackgroundColor3 = active and Theme.Blue or Theme.Card
+        button.TextColor3 = active and Theme.White or Theme.Muted
+    end
+
+    currentPage = name
+end
+
+-- Tab buttons
+local tabs = {
+    {"⌂", "Home"},
+    {"⚡", "Main"},
+    {"🥚", "Eggs"},
+    {"◉", "Visuals"},
+    {"♙", "Player"},
+    {"◆", "Teleports"},
+    {"⚙", "Settings"}
+}
+
+for _, item in ipairs(tabs) do
+    local icon, name = item[1], item[2]
+
+    local button = Create("TextButton", {
+        Name = name .. "Tab",
+        Size = UDim2.new(1, 0, 0, 34),
+        BackgroundColor3 = Theme.Card,
+        Text = icon .. "  " .. name,
+        TextSize = 12,
+        Font = Enum.Font.GothamMedium,
+        TextColor3 = Theme.Muted,
+        AutoButtonColor = false
+    }, sidebar)
+
+    Corner(button, 7)
+    tabButtons[name] = button
+
+    button.MouseButton1Click:Connect(function()
+        ShowPage(name)
+    end)
+
+    button.MouseEnter:Connect(function()
+        if currentPage ~= name then
+            Tween(button, {BackgroundColor3 = Theme.CardHover}, 0.12)
+        end
+    end)
+
+    button.MouseLeave:Connect(function()
+        if currentPage ~= name then
+            Tween(button, {BackgroundColor3 = Theme.Card}, 0.12)
+        end
+    end)
+end
+
+-- Section cards
+local function Section(parent, name, icon)
+    local card = Create("Frame", {
+        Size = UDim2.new(1, 0, 0, 42),
+        BackgroundColor3 = Theme.Card,
+        BorderSizePixel = 0
+    }, parent)
+
+    Corner(card, 9)
+    Stroke(card, Color3.fromRGB(24, 62, 112), 1)
+
+    local heading = Create("TextLabel", {
+        BackgroundTransparency = 1,
+        Position = UDim2.new(0, 11, 0, 0),
+        Size = UDim2.new(1, -22, 1, 0),
+        Text = icon .. "  " .. name,
+        TextColor3 = Theme.Cyan,
+        Font = Enum.Font.GothamBold,
+        TextSize = 13,
+        TextXAlignment = Enum.TextXAlignment.Left
+    }, card)
+
+    return card
+end
+
+local function Toggle(parent, name, description, default)
+    local row = Create("Frame", {
+        Size = UDim2.new(1, 0, 0, 49),
+        BackgroundColor3 = Theme.Card,
+        BorderSizePixel = 0
+    }, parent)
+    Corner(row, 8)
+
+    local titleLabel = Create("TextLabel", {
+        BackgroundTransparency = 1,
+        Position = UDim2.new(0, 10, 0, 3),
+        Size = UDim2.new(1, -68, 0, 23),
+        Text = name,
+        Font = Enum.Font.GothamMedium,
+        TextSize = 12,
+        TextColor3 = Theme.White,
+        TextXAlignment = Enum.TextXAlignment.Left
+    }, row)
+
+    local descLabel = Create("TextLabel", {
+        BackgroundTransparency = 1,
+        Position = UDim2.new(0, 10, 0, 24),
+        Size = UDim2.new(1, -68, 0, 18),
+        Text = description,
+        Font = Enum.Font.Gotham,
+        TextSize = 10,
+        TextColor3 = Theme.Muted,
+        TextXAlignment = Enum.TextXAlignment.Left
+    }, row)
+
+    local toggle = Create("TextButton", {
+        Size = UDim2.fromOffset(43, 22),
+        Position = UDim2.new(1, -52, 0.5, -11),
+        BackgroundColor3 = default and Theme.Blue or Color3.fromRGB(38, 51, 75),
+        Text = "",
+        AutoButtonColor = false
+    }, row)
+    Corner(toggle, 20)
+
+    local knob = Create("Frame", {
+        Size = UDim2.fromOffset(16, 16),
+        Position = default and UDim2.new(1, -19, 0, 3) or UDim2.new(0, 3, 0, 3),
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BorderSizePixel = 0
+    }, toggle)
+    Corner(knob, 20)
+
+    local state = default or false
+
+    toggle.MouseButton1Click:Connect(function()
+        state = not state
+        Tween(toggle, {
+            BackgroundColor3 = state and Theme.Blue
+                or Color3.fromRGB(38, 51, 75)
+        }, 0.15)
+        Tween(knob, {
+            Position = state and UDim2.new(1, -19, 0, 3)
+                or UDim2.new(0, 3, 0, 3)
+        }, 0.15)
+
+        Notify(name .. (state and " enabled" or " disabled"))
+    end)
+
+    return function()
+        return state
+    end
+end
+
+local function Action(parent, name, description, callback)
+    local button = Create("TextButton", {
+        Size = UDim2.new(1, 0, 0, 43),
+        BackgroundColor3 = Theme.Card,
+        Text = "",
+        AutoButtonColor = false
+    }, parent)
+    Corner(button, 8)
+    Stroke(button, Color3.fromRGB(24, 62, 112), 1)
+
+    local label = Create("TextLabel", {
+        BackgroundTransparency = 1,
+        Position = UDim2.new(0, 10, 0, 0),
+        Size = UDim2.new(1, -20, 1, 0),
+        Text = name .. "   ›",
+        TextColor3 = Theme.White,
+        Font = Enum.Font.GothamMedium,
+        TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Left
+    }, button)
+
+    button.MouseEnter:Connect(function()
+        Tween(button, {BackgroundColor3 = Theme.CardHover}, 0.12)
+    end)
+
+    button.MouseLeave:Connect(function()
+        Tween(button, {BackgroundColor3 = Theme.Card}, 0.12)
+    end)
+
+    button.MouseButton1Click:Connect(function()
+        if callback then
+            callback()
+        else
+            Notify(name .. " is a UI demo control")
+        end
+    end)
+
+    return button
+end
+
+local function Info(parent, text)
+    local box = Create("Frame", {
+        Size = UDim2.new(1, 0, 0, 58),
+        BackgroundColor3 = Theme.Panel,
+        BorderSizePixel = 0
+    }, parent)
+    Corner(box, 9)
+    Stroke(box, Theme.Blue, 1)
+
+    Create("TextLabel", {
+        BackgroundTransparency = 1,
+        Position = UDim2.new(0, 10, 0, 5),
+        Size = UDim2.new(1, -20, 1, -10),
+        Text = text,
+        TextWrapped = true,
+        Font = Enum.Font.Gotham,
+        TextSize = 11,
+        TextColor3 = Theme.Muted,
+        TextXAlignment = Enum.TextXAlignment.Left
+    }, box)
+end
+
+-- HOME
+local home = Page("Home")
+
+Info(home, "Welcome to PUFF HUB!  ♛\nNavy edition • Standalone interface")
+
+Section(home, "Quick Actions", "⚡")
+Action(home, "UI Notification", "Test notifications", function()
+    Notify("PUFF HUB is running!")
+end)
+Action(home, "Hide Window", "Hide main window", function()
+    main.Visible = false
+end)
+
+Section(home, "Information", "◆")
+Info(home, "Version: 1.0\nInterface: Loaded\nTheme: Midnight Navy")
+
+-- MAIN
+local mainPage = Page("Main")
+
+Section(mainPage, "Main Controls", "⚡")
+Toggle(mainPage, "Auto Steal", "UI toggle demonstration", false)
+Toggle(mainPage, "Auto Collect", "UI toggle demonstration", false)
+Toggle(mainPage, "Auto Hatch", "UI toggle demonstration", false)
+Toggle(mainPage, "Auto Sell", "UI toggle demonstration", false)
+Toggle(mainPage, "Egg Scanner", "UI toggle demonstration", false)
+
+Info(mainPage, "These switches are interface demonstrations. They do not interact with the game.")
+
+-- EGGS
+local eggsPage = Page("Eggs")
+
+Section(eggsPage, "Egg Settings", "🥚")
+Toggle(eggsPage, "Show Egg List", "Toggle egg-list display", true)
+Toggle(eggsPage, "Show Egg Names", "Toggle name display", true)
+Toggle(eggsPage, "Show Egg Rarity", "Toggle rarity display", true)
+Toggle(eggsPage, "Show Egg Distance", "Toggle distance display", false)
+
+Action(eggsPage, "Refresh Egg List", nil, function()
+    Notify("Egg list UI refreshed")
+end)
+
+Info(eggsPage, "Egg information is not connected to the target game.")
+
+-- VISUALS
+local visualPage = Page("Visuals")
+
+Section(visualPage, "Visual Settings", "◉")
+Toggle(visualPage, "ESP Enabled", "Visual toggle demonstration", false)
+Toggle(visualPage, "Highlight", "Visual toggle demonstration", false)
+Toggle(visualPage, "Names", "Visual toggle demonstration", true)
+Toggle(visualPage, "Distance", "Visual toggle demonstration", true)
+Toggle(visualPage, "Rarity Colors", "Visual toggle demonstration", true)
+
+Section(visualPage, "Highlight Style", "✦")
+Action(visualPage, "Glow Style", nil, function()
+    Notify("Glow style selected")
+end)
+Action(visualPage, "Outline Style", nil, function()
+    Notify("Outline style selected")
+end)
+
+-- PLAYER
+local playerPage = Page("Player")
+
+Section(playerPage, "Player Controls", "♙")
+Toggle(playerPage, "Speed UI", "Display speed option", false)
+Toggle(playerPage, "Jump UI", "Display jump option", false)
+Toggle(playerPage, "Movement UI", "Display movement option", false)
+
+Info(playerPage, "Player modifications are not connected.")
+
+-- TELEPORTS
+local teleportPage = Page("Teleports")
+
+Section(teleportPage, "Locations", "◆")
+
+Action(teleportPage, "Spawn", nil)
+Action(teleportPage, "Egg Area", nil)
+Action(teleportPage, "Shop", nil)
+Action(teleportPage, "Your Base", nil)
+
+Info(teleportPage, "Teleport buttons are UI placeholders.")
+
+-- SETTINGS
+local settingsPage = Page("Settings")
+
+Section(settingsPage, "Interface Settings", "⚙")
+Toggle(settingsPage, "Notifications", "Show notifications", true)
+Toggle(settingsPage, "Animations", "Enable UI animations", true)
+Toggle(settingsPage, "Compact UI", "Compact interface", false)
+
+Action(settingsPage, "Reset UI", nil, function()
+    main.Visible = true
+    Notify("Window restored")
+end)
+
+Action(settingsPage, "Unload PUFF HUB", nil, function()
+    gui:Destroy()
+end)
+
+Info(settingsPage, "PUFF HUB v1.0 • Original standalone UI")
+
+-- Initial tab
+ShowPage("Home")
+
+-- Window drag
+local dragging = false
+local dragStart
+local windowStart
+
+header.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+
+        dragging = true
+        dragStart = input.Position
+        windowStart = main.Position
+    end
+end)
+
+UIS.InputChanged:Connect(function(input)
+    if dragging and (
+        input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch
+    ) then
+        local delta = input.Position - dragStart
+        main.Position = UDim2.new(
+            windowStart.X.Scale,
+            windowStart.X.Offset + delta.X,
+            windowStart.Y.Scale,
+            windowStart.Y.Offset + delta.Y
+        )
+    end
+end)
+
+UIS.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = false
+    end
+end)
+
+-- Minimize
+local minimized = false
+local originalSize = main.Size
+
+minimize.MouseButton1Click:Connect(function()
+    minimized = not minimized
+    content.Visible = not minimized
+    sidebar.Visible = not minimized
+
+    main.Size = minimized
+        and UDim2.new(originalSize.X.Scale, originalSize.X.Offset, 0, 52)
+        or originalSize
+
+    Notify(minimized and "Window minimized" or "Window restored")
+end)
+
+-- Close window (bubble stays available)
+close.MouseButton1Click:Connect(function()
+    main.Visible = false
+end)
+
+-- Bubble launcher
+local bubble = Create("TextButton", {
+    Name = "PuffBubble",
+    Size = UDim2.fromOffset(64, 64),
+    Position = UDim2.new(0, 20, 0.5, -32),
+    BackgroundColor3 = Theme.Panel,
+    Text = "♛",
+    TextSize = 35,
+    Font = Enum.Font.GothamBold,
+    TextColor3 = Theme.Cyan,
+    AutoButtonColor = false,
+    ZIndex = 20
+}, gui)
+
+Corner(bubble, 100)
+Stroke(bubble, Theme.Blue, 3)
+
+local bubbleGradient = Create("UIGradient", {
+    Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Theme.Cyan),
+        ColorSequenceKeypoint.new(1, Theme.Blue)
+    }),
+    Rotation = 45
+}, bubble)
+
+local bubbleScale = Create("UIScale", {
+    Scale = 1
+}, bubble)
+
+bubble.MouseEnter:Connect(function()
+    Tween(bubbleScale, {Scale = 1.08}, 0.12)
+end)
+
+bubble.MouseLeave:Connect(function()
+    Tween(bubbleScale, {Scale = 1}, 0.12)
+end)
+
+bubble.MouseButton1Click:Connect(function()
+    main.Visible = not main.Visible
+    Notify(main.Visible and "PUFF HUB opened" or "PUFF HUB hidden")
+end)
+
+-- Bubble dragging
+local bubbleDragging = false
+local bubbleDragStart
+local bubbleStart
+
+bubble.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        bubbleDragging = true
+        bubbleDragStart = input.Position
+        bubbleStart = bubble.Position
+    end
+end)
+
+UIS.InputChanged:Connect(function(input)
+    if bubbleDragging and (
+        input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch
+    ) then
+        local delta = input.Position - bubbleDragStart
+        bubble.Position = UDim2.new(
+            bubbleStart.X.Scale,
+            bubbleStart.X.Offset + delta.X,
+            bubbleStart.Y.Scale,
+            bubbleStart.Y.Offset + delta.Y
+        )
+    end
+end)
+
+UIS.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        bubbleDragging = false
+    end
+end)
+
+-- Startup
+Notify("PUFF HUB loaded successfully")
+print("[PUFF HUB] UI initialized")
