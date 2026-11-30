@@ -15,10 +15,10 @@ Run: python bot.py
 # ══════════════════════════════════════════════════════════════════════════════
 # §24  CONFIG
 # ══════════════════════════════════════════════════════════════════════════════
-BOT_TOKEN     = "YOUR_BOT_TOKEN"
+BOT_TOKEN     = "8925288954:AAGJ6Ui4Sv-PtyT8K8jS8JHKiyJr8s5iZJY "
 KEY_HASH      = "8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a81f6f2ab448a918"  # sha256("admin")
 EXPIRY_EPOCH  = 0           # 0 = never; unix timestamp = hard cutoff
-ADMINS        = [123456789] # your telegram user_id(s)
+ADMINS        = [8201069169] # your telegram user_id(s)
 THREADS       = 100         # concurrent checker coroutines
 DELAY_MS      = 0           # ms between requests per worker (0 = no throttle)
 TIMEOUT_S     = 10          # per-request timeout seconds
