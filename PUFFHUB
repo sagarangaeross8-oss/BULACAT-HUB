@@ -1,5 +1,5 @@
 --!strict
--- PUFFHUB // RIVALS Combined Script: Loader + Clickable/Draggable ScreenGui + Bubble + Red Full-Body Wallhack + ESP/Skeleton + No-Wall Close-Range Safe Aimbot.
+-- PUFFHUB // RIVALS Combined Script: Loader + Clickable/Draggable ScreenGui + Bubble + Red Enemy / Blue Teammate Body Highlights + ESP + No-Wall No-Team Close-Range Safe Aimbot.
 
 if not game:IsLoaded() then
     game.Loaded:Wait()
@@ -232,16 +232,15 @@ destroyLoader()
 local State = {
     MenuOpen = true,
     EspEnabled = true,
-    RedWallhackEnabled = true,
+    BodyHighlightEnabled = true,
+    TeamDetectorEnabled = true,
     CornerBoxes = true,
     LinesEnabled = false,
-    SkeletonEnabled = true,
     HealthBarEnabled = true,
     FovCircleEnabled = true,
     AimbotEnabled = true,
     AimHoldToggle = true,
     AimHeadBone = true,
-    TeamCheck = false,
     IncludeDummies = true,
 
     FovRadiusPx = 175.0,        -- Uncalibrated default.
@@ -261,30 +260,11 @@ local State = {
 
 envTable.PuffHubState = State
 
-local SKELETON_BONES: { { string } } = {
-    -- R15
-    { "Head", "UpperTorso" },
-    { "UpperTorso", "LowerTorso" },
-    { "UpperTorso", "LeftUpperArm" },
-    { "LeftUpperArm", "LeftHand" },
-    { "UpperTorso", "RightUpperArm" },
-    { "RightUpperArm", "RightHand" },
-    { "LowerTorso", "LeftUpperLeg" },
-    { "LeftUpperLeg", "LeftFoot" },
-    { "LowerTorso", "RightUpperLeg" },
-    { "RightUpperLeg", "RightFoot" },
-    -- R6
-    { "Head", "Torso" },
-    { "Torso", "Left Arm" },
-    { "Torso", "Right Arm" },
-    { "Torso", "Left Leg" },
-    { "Torso", "Right Leg" },
-}
-
 type TargetEntry = {
     Key: string,
     Name: string,
     IsDummy: boolean,
+    IsTeammate: boolean,
     Model: Model,
     Head: BasePart,
     Root: BasePart,
@@ -297,11 +277,10 @@ type EspVisual = {
     HpFill: any,
     Line: any,
     Label: any,
-    Bones: { any },
 }
 
 local visuals: { [string]: EspVisual } = {}
-local redHighlights: { [string]: Highlight } = {}
+local bodyHighlights: { [string]: Highlight } = {}
 
 local function createEspVisual(): EspVisual?
     local corners: { any } = {}
@@ -346,26 +325,12 @@ local function createEspVisual(): EspVisual?
         Transparency = 1.0,
     })
 
-    local bones: { any } = {}
-    for _ = 1, #SKELETON_BONES do
-        local b = makeDrawing("Line", {
-            Visible = false,
-            Thickness = 1.5,
-            Color = Color3.fromRGB(115, 224, 255),
-            Transparency = 0.95,
-        })
-        if b ~= nil then
-            table.insert(bones, b)
-        end
-    end
-
     if #corners < 8 or hpBg == nil or hpFill == nil or line == nil or label == nil then
         for _, c in ipairs(corners) do safeRemove(c) end
         safeRemove(hpBg)
         safeRemove(hpFill)
         safeRemove(line)
         safeRemove(label)
-        for _, b in ipairs(bones) do safeRemove(b) end
         return nil
     end
 
@@ -375,7 +340,6 @@ local function createEspVisual(): EspVisual?
         HpFill = hpFill,
         Line = line,
         Label = label,
-        Bones = bones,
     }
 end
 
@@ -385,7 +349,6 @@ local function hideEspVisual(v: EspVisual)
     safeSet(v.HpFill, "Visible", false)
     safeSet(v.Line, "Visible", false)
     safeSet(v.Label, "Visible", false)
-    for _, b in ipairs(v.Bones) do safeSet(b, "Visible", false) end
 end
 
 local function destroyEspVisual(v: EspVisual)
@@ -394,7 +357,6 @@ local function destroyEspVisual(v: EspVisual)
     safeRemove(v.HpFill)
     safeRemove(v.Line)
     safeRemove(v.Label)
-    for _, b in ipairs(v.Bones) do safeRemove(b) end
 end
 
 local function ensureEspVisual(key: string): EspVisual?
@@ -409,26 +371,33 @@ local function ensureEspVisual(key: string): EspVisual?
     return created
 end
 
-local function clearRedHighlights()
-    for key, hl in pairs(redHighlights) do
+local function clearBodyHighlights()
+    for key, hl in pairs(bodyHighlights) do
         pcall(function()
             hl:Destroy()
         end)
-        redHighlights[key] = nil
+        bodyHighlights[key] = nil
     end
 end
 
-local function syncRedHighlight(key: string, model: Model, show: boolean)
-    local existing = redHighlights[key]
+local function syncBodyHighlight(key: string, model: Model, show: boolean, isTeammate: boolean)
+    local existing = bodyHighlights[key]
     if not show then
         if existing ~= nil then
             pcall(function()
                 existing:Destroy()
             end)
-            redHighlights[key] = nil
+            bodyHighlights[key] = nil
         end
         return
     end
+
+    local fillColor = if isTeammate
+        then Color3.fromRGB(36, 130, 255)
+        else Color3.fromRGB(255, 32, 32)
+    local outlineColor = if isTeammate
+        then Color3.fromRGB(130, 198, 255)
+        else Color3.fromRGB(255, 110, 110)
 
     if existing == nil or existing.Adornee ~= model then
         if existing ~= nil then
@@ -437,16 +406,42 @@ local function syncRedHighlight(key: string, model: Model, show: boolean)
             end)
         end
         local hl = Instance.new("Highlight")
-        hl.Name = "PuffHubRedBody"
+        hl.Name = if isTeammate then "PuffHubBlueTeammate" else "PuffHubRedEnemy"
         hl.Adornee = model
         hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-        hl.FillColor = Color3.fromRGB(255, 32, 32)
+        hl.FillColor = fillColor
         hl.FillTransparency = 0.22
-        hl.OutlineColor = Color3.fromRGB(255, 110, 110)
+        hl.OutlineColor = outlineColor
         hl.OutlineTransparency = 0.05
         hl.Parent = Workspace
-        redHighlights[key] = hl
+        bodyHighlights[key] = hl
+    else
+        existing.FillColor = fillColor
+        existing.OutlineColor = outlineColor
     end
+end
+
+-- Teammate Detector: checks Team, TeamColor, and common Team attributes
+local function isTeammatePlayer(other: Player): boolean
+    if not State.TeamDetectorEnabled or localPlayer == nil or other == localPlayer then
+        return false
+    end
+    if localPlayer.Team ~= nil and other.Team ~= nil then
+        return localPlayer.Team == other.Team
+    end
+    if localPlayer.TeamColor ~= nil and other.TeamColor ~= nil then
+        return localPlayer.TeamColor == other.TeamColor
+    end
+    local myChar = localPlayer.Character
+    local otherChar = other.Character
+    if myChar ~= nil and otherChar ~= nil then
+        local myTeamAttr = myChar:GetAttribute("Team") or localPlayer:GetAttribute("Team")
+        local otherTeamAttr = otherChar:GetAttribute("Team") or other:GetAttribute("Team")
+        if myTeamAttr ~= nil and otherTeamAttr ~= nil then
+            return myTeamAttr == otherTeamAttr
+        end
+    end
+    return false
 end
 
 -- Real Clickable / Draggable ScreenGui + Larger PUFF Bubble
@@ -563,7 +558,7 @@ statsLabel.TextXAlignment = Enum.TextXAlignment.Left
 statsLabel.TextYAlignment = Enum.TextYAlignment.Center
 statsLabel.Font = Enum.Font.GothamMedium
 statsLabel.TextSize = 12
-statsLabel.Text = "Targets: 0 | Aim: IDLE\nFOV: 175px | Assist: 80/100\nLocked: None"
+statsLabel.Text = "Enemies: 0 | Aim: IDLE\nFOV: 175px | Assist: 80/100\nLocked: None"
 statsLabel.Parent = panelFrame
 
 local statsCorner = Instance.new("UICorner")
@@ -606,8 +601,8 @@ end
 
 local btnEsp = createGridButton("ESP: ON", 10, 118, 144, 28)
 local btnAim = createGridButton("AIM: ON", 162, 118, 144, 28)
-local btnRedBody = createGridButton("RED BODY: ON", 10, 152, 144, 28)
-local btnSkel = createGridButton("SKEL: ON", 162, 152, 144, 28)
+local btnBody = createGridButton("BODY ESP: ON", 10, 152, 144, 28)
+local btnTeam = createGridButton("TEAM DET: ON", 162, 152, 144, 28)
 local btnAuto = createGridButton("AUTO: ON", 10, 186, 144, 28)
 local btnBone = createGridButton("BONE: HEAD", 162, 186, 144, 28)
 local btnDummy = createGridButton("DUMMIES: ON", 10, 220, 296, 28)
@@ -628,7 +623,7 @@ footerLabel.TextXAlignment = Enum.TextXAlignment.Left
 footerLabel.TextYAlignment = Enum.TextYAlignment.Top
 footerLabel.Font = Enum.Font.Gotham
 footerLabel.TextSize = 11
-footerLabel.Text = "• Aim only locks when target is NOT behind a wall\n• RED BODY highlights full enemy bodies in red\n• Drag PUFF bubble anywhere; tap to open/close"
+footerLabel.Text = "• Teammates glow BLUE and are never aimed at\n• Aim only locks visible enemies (no wall aim)\n• Drag PUFF bubble anywhere; tap to open/close"
 footerLabel.Parent = panelFrame
 
 local fovRing = makeDrawing("Circle", {
@@ -641,7 +636,7 @@ local fovRing = makeDrawing("Circle", {
 })
 
 local lastTargetName = "None"
-local lastTargetCount = 0
+local lastEnemyCount = 0
 local lastAimActive = false
 
 local function refreshGuiVisuals()
@@ -654,15 +649,15 @@ local function refreshGuiVisuals()
 
     styleToggleButton(btnEsp, "ESP: " .. (if State.EspEnabled then "ON" else "OFF"), State.EspEnabled)
     styleToggleButton(btnAim, "AIM: " .. (if State.AimbotEnabled then "ON" else "OFF"), State.AimbotEnabled)
-    styleToggleButton(btnRedBody, "RED BODY: " .. (if State.RedWallhackEnabled then "ON" else "OFF"), State.RedWallhackEnabled)
-    styleToggleButton(btnSkel, "SKEL: " .. (if State.SkeletonEnabled then "ON" else "OFF"), State.SkeletonEnabled)
+    styleToggleButton(btnBody, "BODY ESP: " .. (if State.BodyHighlightEnabled then "ON" else "OFF"), State.BodyHighlightEnabled)
+    styleToggleButton(btnTeam, "TEAM DET: " .. (if State.TeamDetectorEnabled then "ON" else "OFF"), State.TeamDetectorEnabled)
     styleToggleButton(btnAuto, "AUTO: " .. (if State.AimHoldToggle then "ON" else "OFF"), State.AimHoldToggle)
     styleToggleButton(btnBone, "BONE: " .. (if State.AimHeadBone then "HEAD" else "BODY"), State.AimHeadBone)
     styleToggleButton(btnDummy, "DUMMIES: " .. (if State.IncludeDummies then "ON" else "OFF"), State.IncludeDummies)
 
     statsLabel.Text = string.format(
-        "Targets: %d   |   Aim: %s\nFOV: %.0fpx   |   Assist: %.0f/100\nLocked: %s",
-        lastTargetCount,
+        "Enemies: %d   |   Aim: %s\nFOV: %.0fpx   |   Assist: %.0f/100\nLocked: %s",
+        lastEnemyCount,
         if lastAimActive then "LOCKING" else "IDLE",
         State.FovRadiusPx,
         State.AimAssist,
@@ -693,13 +688,13 @@ btnAim.MouseButton1Click:Connect(function()
     refreshGuiVisuals()
 end)
 
-btnRedBody.MouseButton1Click:Connect(function()
-    State.RedWallhackEnabled = not State.RedWallhackEnabled
+btnBody.MouseButton1Click:Connect(function()
+    State.BodyHighlightEnabled = not State.BodyHighlightEnabled
     refreshGuiVisuals()
 end)
 
-btnSkel.MouseButton1Click:Connect(function()
-    State.SkeletonEnabled = not State.SkeletonEnabled
+btnTeam.MouseButton1Click:Connect(function()
+    State.TeamDetectorEnabled = not State.TeamDetectorEnabled
     refreshGuiVisuals()
 end)
 
@@ -754,7 +749,7 @@ bubbleBtn.InputBegan:Connect(function(input: InputObject)
 end)
 
 bubbleBtn.InputChanged:Connect(function(input: InputObject)
-    if bubbleDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType.Touch) then
+    if bubbleDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
         local cur = Vector2.new(input.Position.X, input.Position.Y)
         local delta = cur - bubbleDragStart
         if delta.Magnitude >= 5.0 then
@@ -805,23 +800,7 @@ end)
 
 refreshGuiVisuals()
 
-local function isEnemyPlayer(other: Player): boolean
-    if localPlayer == nil or other == localPlayer then
-        return false
-    end
-    if not State.TeamCheck then
-        return true
-    end
-    if localPlayer.Team ~= nil and other.Team ~= nil then
-        return localPlayer.Team ~= other.Team
-    end
-    if localPlayer.TeamColor ~= nil and other.TeamColor ~= nil then
-        return localPlayer.TeamColor ~= other.TeamColor
-    end
-    return true
-end
-
-local function extractValidModel(model: Model, key: string, name: string, isDummy: boolean): TargetEntry?
+local function extractValidModel(model: Model, key: string, name: string, isDummy: boolean, isTeammate: boolean): TargetEntry?
     if not model:IsDescendantOf(Workspace) then
         return nil
     end
@@ -838,6 +817,7 @@ local function extractValidModel(model: Model, key: string, name: string, isDumm
         Key = key,
         Name = name,
         IsDummy = isDummy,
+        IsTeammate = isTeammate,
         Model = model,
         Head = head,
         Root = root,
@@ -856,10 +836,11 @@ local function scanTargets(): { TargetEntry }
 
     for _, plr in ipairs(Players:GetPlayers()) do
         playerNameSet[plr.Name] = true
-        if plr ~= localPlayer and isEnemyPlayer(plr) then
+        if plr ~= localPlayer then
             local char = plr.Character
             if char ~= nil and char:IsA("Model") then
-                local entry = extractValidModel(char, "plr_" .. tostring(plr.UserId), plr.Name, false)
+                local mate = isTeammatePlayer(plr)
+                local entry = extractValidModel(char, "plr_" .. tostring(plr.UserId), plr.Name, false, mate)
                 if entry ~= nil then
                     table.insert(out, entry)
                 end
@@ -871,7 +852,7 @@ local function scanTargets(): { TargetEntry }
         local myChar = if localPlayer ~= nil then localPlayer.Character else nil
         for _, child in ipairs(Workspace:GetChildren()) do
             if child:IsA("Model") and child ~= myChar and not playerNameSet[child.Name] then
-                local entry = extractValidModel(child, "npc_" .. child:GetDebugId(), child.Name, true)
+                local entry = extractValidModel(child, "npc_" .. child:GetDebugId(), child.Name, true, false)
                 if entry ~= nil then
                     table.insert(out, entry)
                 end
@@ -973,39 +954,6 @@ local function renderCornerBox(corners: { any }, left: number, top: number, w: n
     end
 end
 
-local function renderSkeleton(char: Model, camera: Camera, bones: { any }, visible: boolean, color: Color3)
-    if not visible then
-        for _, b in ipairs(bones) do
-            safeSet(b, "Visible", false)
-        end
-        return
-    end
-
-    for i, pair in ipairs(SKELETON_BONES) do
-        local boneLine = bones[i]
-        if boneLine == nil then
-            continue
-        end
-
-        local partA = char:FindFirstChild(pair[1])
-        local partB = char:FindFirstChild(pair[2])
-        if partA ~= nil and partA:IsA("BasePart") and partB ~= nil and partB:IsA("BasePart") then
-            local p2dA = projectScreen(camera, partA.Position)
-            local p2dB = projectScreen(camera, partB.Position)
-            if p2dA ~= nil and p2dB ~= nil then
-                safeSet(boneLine, "From", p2dA)
-                safeSet(boneLine, "To", p2dB)
-                safeSet(boneLine, "Color", color)
-                safeSet(boneLine, "Visible", true)
-            else
-                safeSet(boneLine, "Visible", false)
-            end
-        else
-            safeSet(boneLine, "Visible", false)
-        end
-    end
-end
-
 -- Close-range safe, strong 0-100 aim assist
 local function applyAimAssist(camera: Camera, targetWorldPos: Vector3)
     local assistPct = math.clamp(State.AimAssist, State.AssistMin, State.AssistMax)
@@ -1052,7 +1000,7 @@ envTable.PuffHubUnload = function()
         destroyEspVisual(v)
         visuals[k] = nil
     end
-    clearRedHighlights()
+    clearBodyHighlights()
     safeRemove(fovRing)
     pcall(function()
         screenGui:Destroy()
@@ -1068,7 +1016,7 @@ RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value +
     if camera == nil or localPlayer == nil then
         safeSet(fovRing, "Visible", false)
         lastTargetName = "None"
-        lastTargetCount = 0
+        lastEnemyCount = 0
         lastAimActive = false
         refreshGuiVisuals()
         return
@@ -1098,21 +1046,30 @@ RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value +
     local camPos = camera.CFrame.Position
 
     local activeKeys: { [string]: boolean } = {}
+    local activeHighlightKeys: { [string]: boolean } = {}
     local bestAimPos: Vector3? = nil
     local bestAimName = "None"
     local bestFovDist = State.FovRadiusPx
-    local targetCount = 0
+    local enemyCount = 0
 
     for _, entry in ipairs(cachedTargets) do
         if entry.Humanoid.Health <= 0 or not entry.Model:IsDescendantOf(Workspace) then
-            syncRedHighlight(entry.Key, entry.Model, false)
+            continue
+        end
+
+        -- Blue full-body highlight for teammates, red full-body highlight for enemies
+        if State.BodyHighlightEnabled then
+            activeHighlightKeys[entry.Key] = true
+            syncBodyHighlight(entry.Key, entry.Model, true, entry.IsTeammate)
+        end
+
+        -- Teammates are never aimed at or drawn as enemy ESP boxes
+        if entry.IsTeammate then
             continue
         end
 
         activeKeys[entry.Key] = true
-        targetCount += 1
-
-        syncRedHighlight(entry.Key, entry.Model, State.RedWallhackEnabled)
+        enemyCount += 1
 
         local vis = ensureEspVisual(entry.Key)
         local topWorld = entry.Head.Position + Vector3.new(0, entry.Head.Size.Y * 0.65, 0)
@@ -1134,7 +1091,6 @@ RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value +
                 local targetColor = if entry.IsDummy
                     then Color3.fromRGB(255, 188, 72)
                     else Color3.fromRGB(255, 84, 102)
-                local skelColor = Color3.fromRGB(115, 224, 255)
 
                 if vis ~= nil and State.EspEnabled then
                     renderCornerBox(vis.Corners, leftX, topY, boxW, boxH, targetColor, State.CornerBoxes)
@@ -1161,8 +1117,6 @@ RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value +
                     safeSet(vis.Label, "Visible", true)
                     safeSet(vis.Label, "Text", string.format("%s [%.0f] HP:%.0f", entry.Name, distStuds, entry.Humanoid.Health))
                     safeSet(vis.Label, "Position", Vector2.new(midX, topY - 16))
-
-                    renderSkeleton(entry.Model, camera, vis.Bones, State.SkeletonEnabled, skelColor)
                 elseif vis ~= nil then
                     hideEspVisual(vis)
                 end
@@ -1189,9 +1143,12 @@ RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value +
         end
     end
 
-    for k, _ in pairs(redHighlights) do
-        if not activeKeys[k] then
-            syncRedHighlight(k, Workspace, false)
+    for k, hl in pairs(bodyHighlights) do
+        if not activeHighlightKeys[k] or not State.BodyHighlightEnabled then
+            pcall(function()
+                hl:Destroy()
+            end)
+            bodyHighlights[k] = nil
         end
     end
 
@@ -1202,7 +1159,7 @@ RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value +
     end
 
     lastTargetName = bestAimName
-    lastTargetCount = targetCount
+    lastEnemyCount = enemyCount
     lastAimActive = locking
     refreshGuiVisuals()
 end)
