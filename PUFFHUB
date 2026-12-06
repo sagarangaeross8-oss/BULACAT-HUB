@@ -1,5 +1,5 @@
 --!strict
--- PUFFHUB // RIVALS Combined Script: Loader + Clickable/Draggable ScreenGui + Bubble + ESP/Skeleton + Close-Range Safe Aimbot.
+-- PUFFHUB // RIVALS Combined Script: Loader + Clickable/Draggable ScreenGui + Bubble + Red Full-Body Wallhack + ESP/Skeleton + No-Wall Close-Range Safe Aimbot.
 
 if not game:IsLoaded() then
     game.Loaded:Wait()
@@ -232,6 +232,7 @@ destroyLoader()
 local State = {
     MenuOpen = true,
     EspEnabled = true,
+    RedWallhackEnabled = true,
     CornerBoxes = true,
     LinesEnabled = false,
     SkeletonEnabled = true,
@@ -300,6 +301,7 @@ type EspVisual = {
 }
 
 local visuals: { [string]: EspVisual } = {}
+local redHighlights: { [string]: Highlight } = {}
 
 local function createEspVisual(): EspVisual?
     local corners: { any } = {}
@@ -407,6 +409,46 @@ local function ensureEspVisual(key: string): EspVisual?
     return created
 end
 
+local function clearRedHighlights()
+    for key, hl in pairs(redHighlights) do
+        pcall(function()
+            hl:Destroy()
+        end)
+        redHighlights[key] = nil
+    end
+end
+
+local function syncRedHighlight(key: string, model: Model, show: boolean)
+    local existing = redHighlights[key]
+    if not show then
+        if existing ~= nil then
+            pcall(function()
+                existing:Destroy()
+            end)
+            redHighlights[key] = nil
+        end
+        return
+    end
+
+    if existing == nil or existing.Adornee ~= model then
+        if existing ~= nil then
+            pcall(function()
+                existing:Destroy()
+            end)
+        end
+        local hl = Instance.new("Highlight")
+        hl.Name = "PuffHubRedBody"
+        hl.Adornee = model
+        hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        hl.FillColor = Color3.fromRGB(255, 32, 32)
+        hl.FillTransparency = 0.22
+        hl.OutlineColor = Color3.fromRGB(255, 110, 110)
+        hl.OutlineTransparency = 0.05
+        hl.Parent = Workspace
+        redHighlights[key] = hl
+    end
+end
+
 -- Real Clickable / Draggable ScreenGui + Larger PUFF Bubble
 local guiParent = getGuiParent()
 local screenGui = Instance.new("ScreenGui")
@@ -442,7 +484,7 @@ bubbleStroke.Parent = bubbleBtn
 
 local panelFrame = Instance.new("Frame")
 panelFrame.Name = "PuffHubPanel"
-panelFrame.Size = UDim2.fromOffset(316, 376)
+panelFrame.Size = UDim2.fromOffset(316, 408)
 panelFrame.Position = UDim2.fromOffset(18, 102)
 panelFrame.BackgroundColor3 = Color3.fromRGB(8, 18, 40)
 panelFrame.BackgroundTransparency = 0.34
@@ -564,28 +606,29 @@ end
 
 local btnEsp = createGridButton("ESP: ON", 10, 118, 144, 28)
 local btnAim = createGridButton("AIM: ON", 162, 118, 144, 28)
-local btnSkel = createGridButton("SKEL: ON", 10, 152, 144, 28)
-local btnAuto = createGridButton("AUTO: ON", 162, 152, 144, 28)
-local btnBone = createGridButton("BONE: HEAD", 10, 186, 144, 28)
-local btnDummy = createGridButton("DUMMIES: ON", 162, 186, 144, 28)
+local btnRedBody = createGridButton("RED BODY: ON", 10, 152, 144, 28)
+local btnSkel = createGridButton("SKEL: ON", 162, 152, 144, 28)
+local btnAuto = createGridButton("AUTO: ON", 10, 186, 144, 28)
+local btnBone = createGridButton("BONE: HEAD", 162, 186, 144, 28)
+local btnDummy = createGridButton("DUMMIES: ON", 10, 220, 296, 28)
 
-local btnFovMinus = createGridButton("- FOV", 10, 222, 70, 28)
-local btnFovPlus = createGridButton("+ FOV", 84, 222, 70, 28)
-local btnAsMinus = createGridButton("- AST", 162, 222, 70, 28)
-local btnAsPlus = createGridButton("+ AST", 236, 222, 70, 28)
+local btnFovMinus = createGridButton("- FOV", 10, 254, 70, 28)
+local btnFovPlus = createGridButton("+ FOV", 84, 254, 70, 28)
+local btnAsMinus = createGridButton("- AST", 162, 254, 70, 28)
+local btnAsPlus = createGridButton("+ AST", 236, 254, 70, 28)
 
-local btnClosePanel = createGridButton("CLOSE UI (TAP PUFF BUBBLE TO OPEN)", 10, 258, 296, 30)
+local btnClosePanel = createGridButton("CLOSE UI (TAP PUFF BUBBLE TO OPEN)", 10, 290, 296, 30)
 
 local footerLabel = Instance.new("TextLabel")
-footerLabel.Size = UDim2.new(1, -20, 0, 66)
-footerLabel.Position = UDim2.fromOffset(10, 296)
+footerLabel.Size = UDim2.new(1, -20, 0, 74)
+footerLabel.Position = UDim2.fromOffset(10, 328)
 footerLabel.BackgroundTransparency = 1
 footerLabel.TextColor3 = Color3.fromRGB(148, 204, 255)
 footerLabel.TextXAlignment = Enum.TextXAlignment.Left
 footerLabel.TextYAlignment = Enum.TextYAlignment.Top
 footerLabel.Font = Enum.Font.Gotham
 footerLabel.TextSize = 11
-footerLabel.Text = "• AUTO ON locks inside FOV; AUTO OFF uses RMB / E\n• Close-range clamp prevents close-combat snap jitter\n• Drag PUFF bubble anywhere; tap to open/close"
+footerLabel.Text = "• Aim only locks when target is NOT behind a wall\n• RED BODY highlights full enemy bodies in red\n• Drag PUFF bubble anywhere; tap to open/close"
 footerLabel.Parent = panelFrame
 
 local fovRing = makeDrawing("Circle", {
@@ -611,6 +654,7 @@ local function refreshGuiVisuals()
 
     styleToggleButton(btnEsp, "ESP: " .. (if State.EspEnabled then "ON" else "OFF"), State.EspEnabled)
     styleToggleButton(btnAim, "AIM: " .. (if State.AimbotEnabled then "ON" else "OFF"), State.AimbotEnabled)
+    styleToggleButton(btnRedBody, "RED BODY: " .. (if State.RedWallhackEnabled then "ON" else "OFF"), State.RedWallhackEnabled)
     styleToggleButton(btnSkel, "SKEL: " .. (if State.SkeletonEnabled then "ON" else "OFF"), State.SkeletonEnabled)
     styleToggleButton(btnAuto, "AUTO: " .. (if State.AimHoldToggle then "ON" else "OFF"), State.AimHoldToggle)
     styleToggleButton(btnBone, "BONE: " .. (if State.AimHeadBone then "HEAD" else "BODY"), State.AimHeadBone)
@@ -646,6 +690,11 @@ end)
 
 btnAim.MouseButton1Click:Connect(function()
     State.AimbotEnabled = not State.AimbotEnabled
+    refreshGuiVisuals()
+end)
+
+btnRedBody.MouseButton1Click:Connect(function()
+    State.RedWallhackEnabled = not State.RedWallhackEnabled
     refreshGuiVisuals()
 end)
 
@@ -705,7 +754,7 @@ bubbleBtn.InputBegan:Connect(function(input: InputObject)
 end)
 
 bubbleBtn.InputChanged:Connect(function(input: InputObject)
-    if bubbleDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+    if bubbleDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType.Touch) then
         local cur = Vector2.new(input.Position.X, input.Position.Y)
         local delta = cur - bubbleDragStart
         if delta.Magnitude >= 5.0 then
@@ -852,6 +901,36 @@ local function isAimInputHeld(): boolean
         or UserInputService:IsKeyDown(State.AimKeyFallback)
 end
 
+-- Returns true ONLY when the target is NOT behind a wall/solid obstacle
+local function hasClearLineOfSight(originPos: Vector3, targetPos: Vector3, myChar: Model?, targetModel: Model): boolean
+    local delta = targetPos - originPos
+    local dist = delta.Magnitude
+    if dist < 0.25 then
+        return true
+    end
+
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    local ignoreList: { Instance } = { targetModel }
+    if myChar ~= nil then
+        table.insert(ignoreList, myChar)
+    end
+    params.FilterDescendantsInstances = ignoreList
+    params.IgnoreWater = true
+
+    local hit = Workspace:Raycast(originPos, delta.Unit * dist, params)
+    if hit == nil then
+        return true
+    end
+
+    local hitPart = hit.Instance
+    if hitPart ~= nil and not hitPart.CanCollide and hitPart.Transparency > 0.75 then
+        return true
+    end
+
+    return false
+end
+
 local function projectScreen(camera: Camera, worldPos: Vector3): Vector2?
     local screenPos, onScreen = camera:WorldToViewportPoint(worldPos)
     if not onScreen or screenPos.Z <= 0.05 then
@@ -944,7 +1023,6 @@ local function applyAimAssist(camera: Camera, targetWorldPos: Vector3)
     end
 
     local lookGoal = CFrame.lookAt(camPos, targetWorldPos)
-    -- Strong pull scaled by 0..100 assist, damped slightly when < 9 studs so close combat stays steady
     local closeRangeScale = if dist < 9.0 then math.clamp(dist / 9.0, 0.35, 1.0) else 1.0
     local baseAlpha = math.clamp((assistPct / 100.0) * 1.15, 0.0, 1.0)
     local alpha = math.clamp(baseAlpha * closeRangeScale, 0.0, 1.0)
@@ -974,6 +1052,7 @@ envTable.PuffHubUnload = function()
         destroyEspVisual(v)
         visuals[k] = nil
     end
+    clearRedHighlights()
     safeRemove(fovRing)
     pcall(function()
         screenGui:Destroy()
@@ -1016,6 +1095,7 @@ RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value +
     local localOrigin = if localRoot ~= nil and localRoot:IsA("BasePart")
         then localRoot.Position
         else camera.CFrame.Position
+    local camPos = camera.CFrame.Position
 
     local activeKeys: { [string]: boolean } = {}
     local bestAimPos: Vector3? = nil
@@ -1025,11 +1105,14 @@ RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value +
 
     for _, entry in ipairs(cachedTargets) do
         if entry.Humanoid.Health <= 0 or not entry.Model:IsDescendantOf(Workspace) then
+            syncRedHighlight(entry.Key, entry.Model, false)
             continue
         end
 
         activeKeys[entry.Key] = true
         targetCount += 1
+
+        syncRedHighlight(entry.Key, entry.Model, State.RedWallhackEnabled)
 
         local vis = ensureEspVisual(entry.Key)
         local topWorld = entry.Head.Position + Vector3.new(0, entry.Head.Size.Y * 0.65, 0)
@@ -1086,7 +1169,7 @@ RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value +
 
                 if aim2D ~= nil then
                     local d = (aim2D - center).Magnitude
-                    if d <= bestFovDist then
+                    if d <= bestFovDist and hasClearLineOfSight(camPos, aimPart.Position, localChar, entry.Model) then
                         bestFovDist = d
                         bestAimPos = aimPart.Position
                         bestAimName = entry.Name
@@ -1103,6 +1186,12 @@ RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value +
     for k, v in pairs(visuals) do
         if not activeKeys[k] then
             hideEspVisual(v)
+        end
+    end
+
+    for k, _ in pairs(redHighlights) do
+        if not activeKeys[k] then
+            syncRedHighlight(k, Workspace, false)
         end
     end
 
