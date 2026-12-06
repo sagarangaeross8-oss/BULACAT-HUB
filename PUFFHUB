@@ -1,5 +1,5 @@
 --!strict
--- PUFFHUB // RIVALS Combined Script: Loader + Clickable/Draggable ScreenGui + Bubble + Red Enemy / Blue Teammate Body Highlights + ESP + No-Wall No-Team Close-Range Safe Aimbot.
+-- PUFFHUB // RIVALS Combined Script: Loader + Clickable/Draggable ScreenGui + Bubble + Red Enemy / Blue Teammate Body Highlights + ESP + Accurate No-Wall No-Team Close-Range Safe Aimbot.
 
 if not game:IsLoaded() then
     game.Loaded:Wait()
@@ -421,7 +421,9 @@ local function syncBodyHighlight(key: string, model: Model, show: boolean, isTea
     end
 end
 
--- Teammate Detector: checks Team, TeamColor, and common Team attributes
+local TEAM_ATTR_KEYS: { string } = { "Team", "TeamId", "Squad", "SquadId", "Party", "Faction" }
+
+-- Accurate Teammate Detector: checks Team, TeamColor, and squad/team attributes
 local function isTeammatePlayer(other: Player): boolean
     if not State.TeamDetectorEnabled or localPlayer == nil or other == localPlayer then
         return false
@@ -432,15 +434,19 @@ local function isTeammatePlayer(other: Player): boolean
     if localPlayer.TeamColor ~= nil and other.TeamColor ~= nil then
         return localPlayer.TeamColor == other.TeamColor
     end
+
     local myChar = localPlayer.Character
     local otherChar = other.Character
-    if myChar ~= nil and otherChar ~= nil then
-        local myTeamAttr = myChar:GetAttribute("Team") or localPlayer:GetAttribute("Team")
-        local otherTeamAttr = otherChar:GetAttribute("Team") or other:GetAttribute("Team")
-        if myTeamAttr ~= nil and otherTeamAttr ~= nil then
-            return myTeamAttr == otherTeamAttr
+    for _, attrName in ipairs(TEAM_ATTR_KEYS) do
+        local a = localPlayer:GetAttribute(attrName)
+            or (if myChar ~= nil then myChar:GetAttribute(attrName) else nil)
+        local b = other:GetAttribute(attrName)
+            or (if otherChar ~= nil then otherChar:GetAttribute(attrName) else nil)
+        if a ~= nil and b ~= nil and a == b then
+            return true
         end
     end
+
     return false
 end
 
@@ -882,9 +888,8 @@ local function isAimInputHeld(): boolean
         or UserInputService:IsKeyDown(State.AimKeyFallback)
 end
 
--- Returns true ONLY when the target is NOT behind a wall/solid obstacle
-local function hasClearLineOfSight(originPos: Vector3, targetPos: Vector3, myChar: Model?, targetModel: Model): boolean
-    local delta = targetPos - originPos
+local function rayClearToPoint(originPos: Vector3, destPos: Vector3, ignoreList: { Instance }): boolean
+    local delta = destPos - originPos
     local dist = delta.Magnitude
     if dist < 0.25 then
         return true
@@ -892,10 +897,6 @@ local function hasClearLineOfSight(originPos: Vector3, targetPos: Vector3, myCha
 
     local params = RaycastParams.new()
     params.FilterType = Enum.RaycastFilterType.Exclude
-    local ignoreList: { Instance } = { targetModel }
-    if myChar ~= nil then
-        table.insert(ignoreList, myChar)
-    end
     params.FilterDescendantsInstances = ignoreList
     params.IgnoreWater = true
 
@@ -909,6 +910,25 @@ local function hasClearLineOfSight(originPos: Vector3, targetPos: Vector3, myCha
         return true
     end
 
+    return false
+end
+
+-- Returns true ONLY when the target is NOT behind a wall/solid obstacle
+local function hasClearLineOfSight(camPos: Vector3, entry: TargetEntry, aimPos: Vector3, myChar: Model?): boolean
+    local ignoreList: { Instance } = { entry.Model }
+    if myChar ~= nil then
+        table.insert(ignoreList, myChar)
+    end
+    for _, hl in pairs(bodyHighlights) do
+        table.insert(ignoreList, hl)
+    end
+
+    if rayClearToPoint(camPos, aimPos, ignoreList) then
+        return true
+    end
+    if entry.Root.Position ~= aimPos and rayClearToPoint(camPos, entry.Root.Position, ignoreList) then
+        return true
+    end
     return false
 end
 
@@ -1123,7 +1143,7 @@ RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value +
 
                 if aim2D ~= nil then
                     local d = (aim2D - center).Magnitude
-                    if d <= bestFovDist and hasClearLineOfSight(camPos, aimPart.Position, localChar, entry.Model) then
+                    if d <= bestFovDist and hasClearLineOfSight(camPos, entry, aimPart.Position, localChar) then
                         bestFovDist = d
                         bestAimPos = aimPart.Position
                         bestAimName = entry.Name
