@@ -1,5 +1,5 @@
 --!strict
--- PUFFHUB // RIVALS Combined Script: Loader + Clickable/Draggable ScreenGui + Bubble + Red Enemy / Blue Teammate Body Highlights + ESP + Accurate No-Wall No-Team Close-Range Safe Aimbot.
+-- PUFFHUB // RIVALS Combined Script: Loader + Clickable/Draggable ScreenGui + Bubble + Red Enemy / Blue Teammate Body Highlights + ESP + 1v1 & Multi-Lobby No-Wall Aimbot.
 
 if not game:IsLoaded() then
     game.Loaded:Wait()
@@ -243,12 +243,12 @@ local State = {
     AimHeadBone = true,
     IncludeDummies = true,
 
-    FovRadiusPx = 175.0,        -- Uncalibrated default.
+    FovRadiusPx = 175.0,
     FovMinPx = 40.0,
     FovMaxPx = 500.0,
     FovStepPx = 20.0,
 
-    AimAssist = 80.0,           -- Adjustable 0 to 100 (uncalibrated default).
+    AimAssist = 80.0,
     AssistMin = 0.0,
     AssistMax = 100.0,
     AssistStep = 10.0,
@@ -423,26 +423,33 @@ end
 
 local TEAM_ATTR_KEYS: { string } = { "Team", "TeamId", "Squad", "SquadId", "Party", "Faction" }
 
--- Accurate Teammate Detector: checks Team, TeamColor, and squad/team attributes
-local function isTeammatePlayer(other: Player): boolean
+-- Other side is always RED (isTeammate = false) in 1v1s or when no confirmed shared team exists.
+-- Teammates get BLUE (isTeammate = true) when TeamDetectorEnabled is on in 3+ player lobbies with a shared team/squad.
+local function isTeammatePlayer(other: Player, totalPlayersInServer: number): boolean
     if not State.TeamDetectorEnabled or localPlayer == nil or other == localPlayer then
         return false
     end
+
+    if totalPlayersInServer <= 2 then
+        return false
+    end
+
     if localPlayer.Team ~= nil and other.Team ~= nil then
         return localPlayer.Team == other.Team
-    end
-    if localPlayer.TeamColor ~= nil and other.TeamColor ~= nil then
-        return localPlayer.TeamColor == other.TeamColor
     end
 
     local myChar = localPlayer.Character
     local otherChar = other.Character
     for _, attrName in ipairs(TEAM_ATTR_KEYS) do
         local a = localPlayer:GetAttribute(attrName)
-            or (if myChar ~= nil then myChar:GetAttribute(attrName) else nil)
+        if a == nil and myChar ~= nil then
+            a = myChar:GetAttribute(attrName)
+        end
         local b = other:GetAttribute(attrName)
-            or (if otherChar ~= nil then otherChar:GetAttribute(attrName) else nil)
-        if a ~= nil and b ~= nil and a == b then
+        if b == nil and otherChar ~= nil then
+            b = otherChar:GetAttribute(attrName)
+        end
+        if a ~= nil and b ~= nil and tostring(a) ~= "" and tostring(a) == tostring(b) then
             return true
         end
     end
@@ -629,7 +636,7 @@ footerLabel.TextXAlignment = Enum.TextXAlignment.Left
 footerLabel.TextYAlignment = Enum.TextYAlignment.Top
 footerLabel.Font = Enum.Font.Gotham
 footerLabel.TextSize = 11
-footerLabel.Text = "• Teammates glow BLUE and are never aimed at\n• Aim only locks visible enemies (no wall aim)\n• Drag PUFF bubble anywhere; tap to open/close"
+footerLabel.Text = "• Other side = RED & aimable; Teammates = BLUE\n• Aim only locks visible enemies (no wall aim)\n• Drag PUFF bubble anywhere; tap to open/close"
 footerLabel.Parent = panelFrame
 
 local fovRing = makeDrawing("Circle", {
@@ -755,7 +762,7 @@ bubbleBtn.InputBegan:Connect(function(input: InputObject)
 end)
 
 bubbleBtn.InputChanged:Connect(function(input: InputObject)
-    if bubbleDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+    if bubbleDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType.Touch) then
         local cur = Vector2.new(input.Position.X, input.Position.Y)
         local delta = cur - bubbleDragStart
         if delta.Magnitude >= 5.0 then
@@ -783,7 +790,7 @@ local panelDragStart = Vector2.zero
 local panelStartPos = panelFrame.Position
 
 headerFrame.InputBegan:Connect(function(input: InputObject)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType.Touch then
         panelDragging = true
         panelDragStart = Vector2.new(input.Position.X, input.Position.Y)
         panelStartPos = panelFrame.Position
@@ -791,7 +798,7 @@ headerFrame.InputBegan:Connect(function(input: InputObject)
 end)
 
 headerFrame.InputChanged:Connect(function(input: InputObject)
-    if panelDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+    if panelDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType.Touch) then
         local cur = Vector2.new(input.Position.X, input.Position.Y)
         local delta = cur - panelDragStart
         panelFrame.Position = UDim2.fromOffset(panelStartPos.X.Offset + delta.X, panelStartPos.Y.Offset + delta.Y)
@@ -834,18 +841,21 @@ end
 local playerNameSet: { [string]: boolean } = {}
 local cachedTargets: { TargetEntry } = {}
 local lastScanClock = 0.0
-local SCAN_INTERVAL_SEC = 0.35
+local SCAN_INTERVAL_SEC = 0.25
 
 local function scanTargets(): { TargetEntry }
     local out: { TargetEntry } = {}
     table.clear(playerNameSet)
 
-    for _, plr in ipairs(Players:GetPlayers()) do
+    local allPlayers = Players:GetPlayers()
+    local playerCount = #allPlayers
+
+    for _, plr in ipairs(allPlayers) do
         playerNameSet[plr.Name] = true
         if plr ~= localPlayer then
             local char = plr.Character
             if char ~= nil and char:IsA("Model") then
-                local mate = isTeammatePlayer(plr)
+                local mate = isTeammatePlayer(plr, playerCount)
                 local entry = extractValidModel(char, "plr_" .. tostring(plr.UserId), plr.Name, false, mate)
                 if entry ~= nil then
                     table.insert(out, entry)
@@ -923,13 +933,7 @@ local function hasClearLineOfSight(camPos: Vector3, entry: TargetEntry, aimPos: 
         table.insert(ignoreList, hl)
     end
 
-    if rayClearToPoint(camPos, aimPos, ignoreList) then
-        return true
-    end
-    if entry.Root.Position ~= aimPos and rayClearToPoint(camPos, entry.Root.Position, ignoreList) then
-        return true
-    end
-    return false
+    return rayClearToPoint(camPos, aimPos, ignoreList)
 end
 
 local function projectScreen(camera: Camera, worldPos: Vector3): Vector2?
@@ -1077,7 +1081,7 @@ RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value +
             continue
         end
 
-        -- Blue full-body highlight for teammates, red full-body highlight for enemies
+        -- Blue full-body highlight for teammates, red full-body highlight for enemies (including 1v1 opponents)
         if State.BodyHighlightEnabled then
             activeHighlightKeys[entry.Key] = true
             syncBodyHighlight(entry.Key, entry.Model, true, entry.IsTeammate)
