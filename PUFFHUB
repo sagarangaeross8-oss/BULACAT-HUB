@@ -1,5 +1,5 @@
 --!strict
--- PUFFHUB // Combined RIVALS Script: Loader Screen + Navy UI + Bubble + ESP/Wallhack/Skeleton + Aimbot.
+-- PUFFHUB // Smooth Low-Lag RIVALS Script: Loader Screen + Navy UI + Bubble + Dummies/Players Aimbot & ESP.
 
 if not game:IsLoaded() then
     game.Loaded:Wait()
@@ -10,7 +10,7 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
-local RENDER_BIND_NAME = "PuffHubRivalsCombinedLoop"
+local RENDER_BIND_NAME = "PuffHubRivalsSmoothLoop"
 local DISCORD_INVITE = "https://discord.gg/qaXwwMSMka"
 
 local envTable: { [string]: any } = if typeof(getgenv) == "function" then getgenv() else _G
@@ -40,7 +40,9 @@ end
 local function safeSet(obj: any, prop: string, val: any)
     if obj ~= nil then
         pcall(function()
-            obj[prop] = val
+            if obj[prop] ~= val then
+                obj[prop] = val
+            end
         end)
     end
 end
@@ -53,69 +55,6 @@ local function safeRemove(obj: any)
     end
 end
 
--- Execution Loading Screen
-local LoaderUi = {
-    Backdrop = makeDrawing("Square", {
-        Visible = true,
-        Filled = true,
-        Thickness = 1,
-        Color = Color3.fromRGB(6, 14, 30),
-        Transparency = 0.72,
-    }),
-    Card = makeDrawing("Square", {
-        Visible = true,
-        Filled = true,
-        Thickness = 1,
-        Color = Color3.fromRGB(11, 25, 54),
-        Transparency = 0.92,
-    }),
-    Border = makeDrawing("Square", {
-        Visible = true,
-        Filled = false,
-        Thickness = 1.6,
-        Color = Color3.fromRGB(88, 178, 255),
-        Transparency = 0.95,
-    }),
-    Title = makeDrawing("Text", {
-        Visible = true,
-        Size = 18,
-        Center = true,
-        Outline = true,
-        Color = Color3.fromRGB(240, 248, 255),
-        Text = "PUFFHUB // RIVALS",
-    }),
-    Sub = makeDrawing("Text", {
-        Visible = true,
-        Size = 12,
-        Center = true,
-        Outline = true,
-        Color = Color3.fromRGB(130, 206, 255),
-        Text = DISCORD_INVITE,
-    }),
-    Status = makeDrawing("Text", {
-        Visible = true,
-        Size = 13,
-        Center = true,
-        Outline = true,
-        Color = Color3.fromRGB(214, 232, 255),
-        Text = "Initializing runtime...",
-    }),
-    BarBg = makeDrawing("Square", {
-        Visible = true,
-        Filled = true,
-        Thickness = 1,
-        Color = Color3.fromRGB(18, 38, 78),
-        Transparency = 0.95,
-    }),
-    BarFill = makeDrawing("Square", {
-        Visible = true,
-        Filled = true,
-        Thickness = 1,
-        Color = Color3.fromRGB(88, 178, 255),
-        Transparency = 1.0,
-    }),
-}
-
 local function getScreenSize(): Vector2
     local cam = Workspace.CurrentCamera
     if cam ~= nil and cam.ViewportSize.X > 1 and cam.ViewportSize.Y > 1 then
@@ -125,10 +64,87 @@ local function getScreenSize(): Vector2
     return Vector2.new(math.max(1280, mouseLoc.X), math.max(720, mouseLoc.Y))
 end
 
-local function updateLoadingScreen(progress: number, statusText: string)
+-- Execution Loading Screen (animated smooth bar + clean exit)
+local LoaderUi = {
+    Backdrop = makeDrawing("Square", {
+        Visible = true,
+        Filled = true,
+        Thickness = 1,
+        Color = Color3.fromRGB(5, 12, 28),
+        Transparency = 0.78,
+    }),
+    Card = makeDrawing("Square", {
+        Visible = true,
+        Filled = true,
+        Thickness = 1,
+        Color = Color3.fromRGB(10, 24, 54),
+        Transparency = 0.94,
+    }),
+    Border = makeDrawing("Square", {
+        Visible = true,
+        Filled = false,
+        Thickness = 1.8,
+        Color = Color3.fromRGB(96, 186, 255),
+        Transparency = 0.98,
+    }),
+    AccentTop = makeDrawing("Line", {
+        Visible = true,
+        Thickness = 2.5,
+        Color = Color3.fromRGB(120, 212, 255),
+        Transparency = 1.0,
+    }),
+    Title = makeDrawing("Text", {
+        Visible = true,
+        Size = 20,
+        Center = true,
+        Outline = true,
+        Color = Color3.fromRGB(244, 250, 255),
+        Text = "PUFFHUB // RIVALS",
+    }),
+    Sub = makeDrawing("Text", {
+        Visible = true,
+        Size = 12,
+        Center = true,
+        Outline = true,
+        Color = Color3.fromRGB(132, 208, 255),
+        Text = DISCORD_INVITE,
+    }),
+    Status = makeDrawing("Text", {
+        Visible = true,
+        Size = 13,
+        Center = true,
+        Outline = true,
+        Color = Color3.fromRGB(216, 234, 255),
+        Text = "Booting...",
+    }),
+    PctText = makeDrawing("Text", {
+        Visible = true,
+        Size = 12,
+        Center = true,
+        Outline = true,
+        Color = Color3.fromRGB(130, 224, 255),
+        Text = "0%",
+    }),
+    BarBg = makeDrawing("Square", {
+        Visible = true,
+        Filled = true,
+        Thickness = 1,
+        Color = Color3.fromRGB(16, 36, 74),
+        Transparency = 0.96,
+    }),
+    BarFill = makeDrawing("Square", {
+        Visible = true,
+        Filled = true,
+        Thickness = 1,
+        Color = Color3.fromRGB(92, 186, 255),
+        Transparency = 1.0,
+    }),
+}
+
+local function renderLoaderFrame(progress: number, statusStr: string)
     local vp = getScreenSize()
-    local cw = 340
-    local ch = 128
+    local cw = 360
+    local ch = 142
     local cx = (vp.X - cw) * 0.5
     local cy = (vp.Y - ch) * 0.5
     local pct = math.clamp(progress, 0.0, 1.0)
@@ -142,29 +158,46 @@ local function updateLoadingScreen(progress: number, statusText: string)
     safeSet(LoaderUi.Border, "Position", Vector2.new(cx, cy))
     safeSet(LoaderUi.Border, "Size", Vector2.new(cw, ch))
 
-    safeSet(LoaderUi.Title, "Position", Vector2.new(vp.X * 0.5, cy + 14))
-    safeSet(LoaderUi.Sub, "Position", Vector2.new(vp.X * 0.5, cy + 36))
+    safeSet(LoaderUi.AccentTop, "From", Vector2.new(cx + 1, cy + 1))
+    safeSet(LoaderUi.AccentTop, "To", Vector2.new(cx + cw - 1, cy + 1))
 
-    safeSet(LoaderUi.Status, "Text", statusText)
-    safeSet(LoaderUi.Status, "Position", Vector2.new(vp.X * 0.5, cy + 58))
+    safeSet(LoaderUi.Title, "Position", Vector2.new(vp.X * 0.5, cy + 14))
+    safeSet(LoaderUi.Sub, "Position", Vector2.new(vp.X * 0.5, cy + 38))
+    safeSet(LoaderUi.Status, "Text", statusStr)
+    safeSet(LoaderUi.Status, "Position", Vector2.new(vp.X * 0.5, cy + 60))
 
     local barW = cw - 36
     local barX = cx + 18
-    local barY = cy + 86
+    local barY = cy + 88
     safeSet(LoaderUi.BarBg, "Position", Vector2.new(barX, barY))
     safeSet(LoaderUi.BarBg, "Size", Vector2.new(barW, 14))
 
     safeSet(LoaderUi.BarFill, "Position", Vector2.new(barX, barY))
-    safeSet(LoaderUi.BarFill, "Size", Vector2.new(math.max(6, barW * pct), 14))
+    safeSet(LoaderUi.BarFill, "Size", Vector2.new(math.max(4, barW * pct), 14))
+
+    safeSet(LoaderUi.PctText, "Text", string.format("%d%%", math.floor(pct * 100 + 0.5)))
+    safeSet(LoaderUi.PctText, "Position", Vector2.new(vp.X * 0.5, cy + 108))
 end
 
-local function destroyLoadingScreen()
+local function destroyLoader()
     for _, obj in pairs(LoaderUi) do
         safeRemove(obj)
     end
 end
 
-updateLoadingScreen(0.25, "Waiting for LocalPlayer...")
+local function animateLoaderTo(targetPct: number, label: string, currentPct: number): number
+    local steps = 8
+    local p = currentPct
+    for i = 1, steps do
+        p = currentPct + (targetPct - currentPct) * (i / steps)
+        renderLoaderFrame(p, label)
+        task.wait(0.025)
+    end
+    return targetPct
+end
+
+local loadPct = 0.0
+loadPct = animateLoaderTo(0.35, "Checking LocalPlayer...", loadPct)
 local localPlayer = Players.LocalPlayer
 while localPlayer == nil do
     Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
@@ -172,17 +205,15 @@ while localPlayer == nil do
     task.wait()
 end
 
-updateLoadingScreen(0.60, "Waiting for CurrentCamera...")
+loadPct = animateLoaderTo(0.70, "Checking Camera & Workspace...", loadPct)
 while Workspace.CurrentCamera == nil do
     Workspace:GetPropertyChangedSignal("CurrentCamera"):Wait()
     task.wait()
 end
 
-updateLoadingScreen(0.90, "Mounting PUFFHUB...")
-task.wait(0.15)
-updateLoadingScreen(1.00, "Ready.")
-task.wait(0.12)
-destroyLoadingScreen()
+loadPct = animateLoaderTo(1.00, "PUFFHUB Ready", loadPct)
+task.wait(0.10)
+destroyLoader()
 
 local State = {
     MenuOpen = true,
@@ -195,15 +226,17 @@ local State = {
     FovCircleEnabled = true,
     AimbotEnabled = true,
     AimHoldToggle = false,
+    AimHeadBone = true,         -- true = Head, false = Body (UpperTorso / Torso / Root)
     VisCheckEnabled = false,
     TeamCheck = false,
+    IncludeDummies = true,
 
-    FovRadiusPx = 160.0,        -- Uncalibrated default.
+    FovRadiusPx = 165.0,        -- Uncalibrated default.
     FovMinPx = 40.0,
     FovMaxPx = 500.0,
     FovStepPx = 20.0,
 
-    Smoothing = 0.55,           -- Uncalibrated default in [0.05, 1.0].
+    Smoothing = 0.65,           -- Uncalibrated default in [0.05, 1.0].
     SmoothMin = 0.05,
     SmoothMax = 1.00,
     SmoothStep = 0.10,
@@ -213,15 +246,15 @@ local State = {
     AimKeyFallback = Enum.KeyCode.E,
 
     BubbleVisible = true,
-    BubblePos = Vector2.new(40, 44),
+    BubblePos = Vector2.new(42, 46),
     BubbleRadiusPx = 26.0,
     BubblePressPos = Vector2.zero,
     BubblePressing = false,
     BubbleDragging = false,
     DragThresholdPx = 5.0,
 
-    PanelPos = Vector2.new(24, 82),
-    PanelSize = Vector2.new(304, 326),
+    PanelPos = Vector2.new(24, 86),
+    PanelSize = Vector2.new(312, 354),
     PanelDragging = false,
     PanelDragOffset = Vector2.zero,
 }
@@ -252,6 +285,17 @@ local SKELETON_BONES: { { string } } = {
     { "Torso", "Right Leg" },
 }
 
+type TargetEntry = {
+    Key: string,
+    Name: string,
+    IsDummy: boolean,
+    Player: Player?,
+    Model: Model,
+    Head: BasePart,
+    Root: BasePart,
+    Humanoid: Humanoid,
+}
+
 type EspVisual = {
     Corners: { any },
     HpBg: any,
@@ -262,7 +306,7 @@ type EspVisual = {
     Highlight: Highlight?,
 }
 
-local visuals: { [Player]: EspVisual } = {}
+local visuals: { [string]: EspVisual } = {}
 
 local function createHighlight(): Highlight?
     local ok, hl = pcall(function()
@@ -386,14 +430,14 @@ local function destroyEspVisual(v: EspVisual)
     end
 end
 
-local function ensureEspVisual(player: Player): EspVisual?
-    local existing = visuals[player]
+local function ensureEspVisual(key: string): EspVisual?
+    local existing = visuals[key]
     if existing ~= nil then
         return existing
     end
     local created = createEspVisual()
     if created ~= nil then
-        visuals[player] = created
+        visuals[key] = created
     end
     return created
 end
@@ -411,14 +455,14 @@ local function makeButton(): ButtonWidget
             Filled = true,
             Thickness = 1,
             Color = Color3.fromRGB(18, 42, 86),
-            Transparency = 0.85,
+            Transparency = 0.88,
         }),
         Border = makeDrawing("Square", {
             Visible = false,
             Filled = false,
             Thickness = 1.3,
             Color = Color3.fromRGB(82, 166, 255),
-            Transparency = 0.95,
+            Transparency = 0.96,
         }),
         Text = makeDrawing("Text", {
             Visible = false,
@@ -451,7 +495,7 @@ local Ui = {
         Thickness = 1.5,
         NumSides = 56,
         Color = Color3.fromRGB(10, 24, 52),
-        Transparency = 0.52,
+        Transparency = 0.55,
     }),
     BubbleRing = makeDrawing("Circle", {
         Visible = false,
@@ -459,7 +503,7 @@ local Ui = {
         Thickness = 2.2,
         NumSides = 56,
         Color = Color3.fromRGB(88, 178, 255),
-        Transparency = 0.95,
+        Transparency = 0.96,
     }),
     BubbleLogo = makeDrawing("Text", {
         Visible = false,
@@ -489,34 +533,34 @@ local Ui = {
         Filled = true,
         Thickness = 1,
         Color = Color3.fromRGB(8, 18, 40),
-        Transparency = 0.42,
+        Transparency = 0.45,
     }),
     PanelBorder = makeDrawing("Square", {
         Visible = false,
         Filled = false,
-        Thickness = 1.5,
+        Thickness = 1.6,
         Color = Color3.fromRGB(74, 154, 248),
-        Transparency = 0.9,
+        Transparency = 0.92,
     }),
     HeaderBg = makeDrawing("Square", {
         Visible = false,
         Filled = true,
         Thickness = 1,
         Color = Color3.fromRGB(14, 34, 74),
-        Transparency = 0.62,
+        Transparency = 0.65,
     }),
     HeaderBadge = makeDrawing("Square", {
         Visible = false,
         Filled = true,
         Thickness = 1,
         Color = Color3.fromRGB(36, 98, 186),
-        Transparency = 0.9,
+        Transparency = 0.92,
     }),
     HeaderLine = makeDrawing("Line", {
         Visible = false,
         Thickness = 2,
         Color = Color3.fromRGB(96, 186, 255),
-        Transparency = 0.95,
+        Transparency = 0.96,
     }),
     TitleText = makeDrawing("Text", {
         Visible = false,
@@ -554,11 +598,14 @@ local Ui = {
         Color = Color3.fromRGB(142, 198, 255),
     }),
 
+    BtnClose = makeButton(),
     BtnEsp = makeButton(),
     BtnAim = makeButton(),
     BtnSkel = makeButton(),
     BtnWall = makeButton(),
     BtnHold = makeButton(),
+    BtnBone = makeButton(),
+    BtnDummy = makeButton(),
     BtnTeam = makeButton(),
     BtnFovMinus = makeButton(),
     BtnFovPlus = makeButton(),
@@ -580,17 +627,21 @@ type RectBox = { x: number, y: number, w: number, h: number }
 local function getButtonRects(): { [string]: RectBox }
     local px = State.PanelPos.X
     local py = State.PanelPos.Y
+    local pw = State.PanelSize.X
     return {
-        toggle_esp = { x = px + 10, y = py + 122, w = 138, h = 24 },
-        toggle_aim = { x = px + 156, y = py + 122, w = 138, h = 24 },
-        toggle_skel = { x = px + 10, y = py + 152, w = 138, h = 24 },
-        toggle_wall = { x = px + 156, y = py + 152, w = 138, h = 24 },
-        toggle_hold = { x = px + 10, y = py + 182, w = 138, h = 24 },
-        toggle_team = { x = px + 156, y = py + 182, w = 138, h = 24 },
-        fov_minus = { x = px + 10, y = py + 214, w = 66, h = 24 },
-        fov_plus = { x = px + 82, y = py + 214, w = 66, h = 24 },
-        sm_minus = { x = px + 156, y = py + 214, w = 66, h = 24 },
-        sm_plus = { x = px + 228, y = py + 214, w = 66, h = 24 },
+        close_ui = { x = px + pw - 28, y = py + 6, w = 22, h = 18 },
+        toggle_esp = { x = px + 10, y = py + 124, w = 142, h = 24 },
+        toggle_aim = { x = px + 160, y = py + 124, w = 142, h = 24 },
+        toggle_skel = { x = px + 10, y = py + 154, w = 142, h = 24 },
+        toggle_wall = { x = px + 160, y = py + 154, w = 142, h = 24 },
+        toggle_hold = { x = px + 10, y = py + 184, w = 142, h = 24 },
+        toggle_bone = { x = px + 160, y = py + 184, w = 142, h = 24 },
+        toggle_dummy = { x = px + 10, y = py + 214, w = 142, h = 24 },
+        toggle_team = { x = px + 160, y = py + 214, w = 142, h = 24 },
+        fov_minus = { x = px + 10, y = py + 246, w = 68, h = 24 },
+        fov_plus = { x = px + 84, y = py + 246, w = 68, h = 24 },
+        sm_minus = { x = px + 160, y = py + 246, w = 68, h = 24 },
+        sm_plus = { x = px + 234, y = py + 246, w = 68, h = 24 },
     }
 end
 
@@ -658,7 +709,11 @@ local function updateBubbleLogo(aimActive: boolean)
         else Color3.fromRGB(140, 156, 184))
 end
 
-local function updateUiPanel(targetName: string, enemyCount: number, aimActive: boolean)
+local lastTargetName = "None"
+local lastTargetCount = 0
+local lastAimActive = false
+
+local function updateUiPanel(targetName: string, targetCount: number, aimActive: boolean)
     updateBubbleLogo(aimActive)
 
     local show = State.MenuOpen
@@ -674,11 +729,14 @@ local function updateUiPanel(targetName: string, enemyCount: number, aimActive: 
     safeSet(Ui.FooterText, "Visible", show)
 
     local rects = getButtonRects()
+    drawButton(Ui.BtnClose, rects.close_ui, "X", false, show)
     drawButton(Ui.BtnEsp, rects.toggle_esp, "ESP: " .. (if State.EspEnabled then "ON" else "OFF"), State.EspEnabled, show)
     drawButton(Ui.BtnAim, rects.toggle_aim, "AIM: " .. (if State.AimbotEnabled then "ON" else "OFF"), State.AimbotEnabled, show)
     drawButton(Ui.BtnSkel, rects.toggle_skel, "SKEL: " .. (if State.SkeletonEnabled then "ON" else "OFF"), State.SkeletonEnabled, show)
     drawButton(Ui.BtnWall, rects.toggle_wall, "WALL: " .. (if State.WallhackEnabled then "ON" else "OFF"), State.WallhackEnabled, show)
     drawButton(Ui.BtnHold, rects.toggle_hold, "HOLD: " .. (if State.AimHoldToggle then "ON" else "OFF"), State.AimHoldToggle, show)
+    drawButton(Ui.BtnBone, rects.toggle_bone, "BONE: " .. (if State.AimHeadBone then "HEAD" else "BODY"), State.AimHeadBone, show)
+    drawButton(Ui.BtnDummy, rects.toggle_dummy, "DUMMIES: " .. (if State.IncludeDummies then "ON" else "OFF"), State.IncludeDummies, show)
     drawButton(Ui.BtnTeam, rects.toggle_team, "TEAM: " .. (if State.TeamCheck then "ON" else "OFF"), State.TeamCheck, show)
     drawButton(Ui.BtnFovMinus, rects.fov_minus, "- FOV", true, show)
     drawButton(Ui.BtnFovPlus, rects.fov_plus, "+ FOV", true, show)
@@ -703,8 +761,8 @@ local function updateUiPanel(targetName: string, enemyCount: number, aimActive: 
     safeSet(Ui.HeaderBg, "Position", Vector2.new(x, y))
     safeSet(Ui.HeaderBg, "Size", Vector2.new(w, 46))
 
-    safeSet(Ui.HeaderBadge, "Position", Vector2.new(x + w - 68, y + 6))
-    safeSet(Ui.HeaderBadge, "Size", Vector2.new(58, 16))
+    safeSet(Ui.HeaderBadge, "Position", Vector2.new(x + w - 92, y + 6))
+    safeSet(Ui.HeaderBadge, "Size", Vector2.new(58, 18))
 
     safeSet(Ui.HeaderLine, "From", Vector2.new(x, y + 46))
     safeSet(Ui.HeaderLine, "To", Vector2.new(x + w, y + 46))
@@ -713,14 +771,14 @@ local function updateUiPanel(targetName: string, enemyCount: number, aimActive: 
     safeSet(Ui.TitleText, "Position", Vector2.new(x + 10, y + 5))
 
     safeSet(Ui.BadgeText, "Text", "RIVALS")
-    safeSet(Ui.BadgeText, "Position", Vector2.new(x + w - 39, y + 8))
+    safeSet(Ui.BadgeText, "Position", Vector2.new(x + w - 63, y + 9))
 
     safeSet(Ui.DiscordText, "Text", DISCORD_INVITE)
     safeSet(Ui.DiscordText, "Position", Vector2.new(x + 10, y + 26))
 
     local statsLines = {
         string.format("Targets: %d   |   Aim: %s",
-            enemyCount,
+            targetCount,
             if aimActive then "LOCKING" else "IDLE"),
         string.format("FOV: %.0fpx   |   Smooth: %.2f",
             State.FovRadiusPx,
@@ -732,15 +790,11 @@ local function updateUiPanel(targetName: string, enemyCount: number, aimActive: 
 
     local footerLines = {
         "Aim: Hold RMB / E or toggle HOLD ON",
-        "Bubble / RightShift toggles PUFFHUB",
+        "Close/Open: [X] / PUFF Bubble / RightShift",
     }
     safeSet(Ui.FooterText, "Text", table.concat(footerLines, "\n"))
-    safeSet(Ui.FooterText, "Position", Vector2.new(x + 10, y + 252))
+    safeSet(Ui.FooterText, "Position", Vector2.new(x + 10, y + 282))
 end
-
-local lastTargetName = "None"
-local lastEnemyCount = 0
-local lastAimActive = false
 
 local function handlePanelClick(m: Vector2): boolean
     if not State.MenuOpen then
@@ -749,7 +803,11 @@ local function handlePanelClick(m: Vector2): boolean
     local rects = getButtonRects()
     local changed = false
 
-    if pointInRect(m, rects.toggle_esp) then
+    if pointInRect(m, rects.close_ui) then
+        State.MenuOpen = false
+        State.PanelDragging = false
+        changed = true
+    elseif pointInRect(m, rects.toggle_esp) then
         State.EspEnabled = not State.EspEnabled
         changed = true
     elseif pointInRect(m, rects.toggle_aim) then
@@ -763,6 +821,12 @@ local function handlePanelClick(m: Vector2): boolean
         changed = true
     elseif pointInRect(m, rects.toggle_hold) then
         State.AimHoldToggle = not State.AimHoldToggle
+        changed = true
+    elseif pointInRect(m, rects.toggle_bone) then
+        State.AimHeadBone = not State.AimHeadBone
+        changed = true
+    elseif pointInRect(m, rects.toggle_dummy) then
+        State.IncludeDummies = not State.IncludeDummies
         changed = true
     elseif pointInRect(m, rects.toggle_team) then
         State.TeamCheck = not State.TeamCheck
@@ -782,7 +846,7 @@ local function handlePanelClick(m: Vector2): boolean
     end
 
     if changed then
-        updateUiPanel(lastTargetName, lastEnemyCount, lastAimActive)
+        updateUiPanel(lastTargetName, lastTargetCount, lastAimActive)
     end
     return changed
 end
@@ -791,7 +855,7 @@ local function isPointInBubble(pt: Vector2): boolean
     if not State.BubbleVisible then
         return false
     end
-    return (pt - State.BubblePos).Magnitude <= (State.BubbleRadiusPx + 4.0)
+    return (pt - State.BubblePos).Magnitude <= (State.BubbleRadiusPx + 5.0)
 end
 
 local function getAttrTeam(player: Player): any?
@@ -813,7 +877,7 @@ local function getAttrTeam(player: Player): any?
     return nil
 end
 
-local function isEnemy(other: Player): boolean
+local function isEnemyPlayer(other: Player): boolean
     if localPlayer == nil or other == localPlayer then
         return false
     end
@@ -834,52 +898,86 @@ local function isEnemy(other: Player): boolean
     return true
 end
 
-local function resolveCharacterModel(player: Player): Model?
-    local char = player.Character
-    if char ~= nil and char:IsDescendantOf(Workspace) then
-        local hum = char:FindFirstChildOfClass("Humanoid")
-        if hum == nil or hum.Health > 0 then
-            return char
-        end
+local function extractValidModel(model: Model, key: string, name: string, isDummy: boolean, player: Player?): TargetEntry?
+    if not model:IsDescendantOf(Workspace) then
+        return nil
     end
+    local hum = model:FindFirstChildOfClass("Humanoid")
+    if hum == nil or hum.Health <= 0 then
+        return nil
+    end
+    local head = model:FindFirstChild("Head")
+    local root = model:FindFirstChild("HumanoidRootPart")
+    if head == nil or not head:IsA("BasePart") or root == nil or not root:IsA("BasePart") then
+        return nil
+    end
+    return {
+        Key = key,
+        Name = name,
+        IsDummy = isDummy,
+        Player = player,
+        Model = model,
+        Head = head,
+        Root = root,
+        Humanoid = hum,
+    }
+end
 
-    for _, child in ipairs(Workspace:GetChildren()) do
-        if child:IsA("Model") and child.Name == player.Name then
-            local hum = child:FindFirstChildOfClass("Humanoid")
-            if hum == nil or hum.Health > 0 then
-                return child
-            end
-        elseif child:IsA("Folder") or child:IsA("Model") then
-            local nested = child:FindFirstChild(player.Name)
-            if nested ~= nil and nested:IsA("Model") then
-                local hum = nested:FindFirstChildOfClass("Humanoid")
-                if hum == nil or hum.Health > 0 then
-                    return nested
+local playerNameSet: { [string]: boolean } = {}
+local cachedTargets: { TargetEntry } = {}
+local lastScanClock = 0.0
+local SCAN_INTERVAL_SEC = 0.20
+
+local function scanTargets(): { TargetEntry }
+    local out: { TargetEntry } = {}
+    table.clear(playerNameSet)
+
+    for _, plr in ipairs(Players:GetPlayers()) do
+        playerNameSet[plr.Name] = true
+        if plr ~= localPlayer and isEnemyPlayer(plr) then
+            local char = plr.Character
+            if char ~= nil and char:IsA("Model") then
+                local entry = extractValidModel(char, "plr_" .. tostring(plr.UserId), plr.Name, false, plr)
+                if entry ~= nil then
+                    table.insert(out, entry)
                 end
             end
         end
     end
-    return nil
+
+    if State.IncludeDummies then
+        local myChar = if localPlayer ~= nil then localPlayer.Character else nil
+        for _, child in ipairs(Workspace:GetChildren()) do
+            if child:IsA("Model") and child ~= myChar and not playerNameSet[child.Name] then
+                local entry = extractValidModel(child, "npc_" .. child:GetDebugId(), child.Name, true, nil)
+                if entry ~= nil then
+                    table.insert(out, entry)
+                end
+            elseif child:IsA("Folder") or child:IsA("Model") then
+                for _, sub in ipairs(child:GetChildren()) do
+                    if sub:IsA("Model") and sub ~= myChar and not playerNameSet[sub.Name] then
+                        local entry = extractValidModel(sub, "npc_" .. sub:GetDebugId(), sub.Name, true, nil)
+                        if entry ~= nil then
+                            table.insert(out, entry)
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    return out
 end
 
-local function getCharacterParts(player: Player): (Model?, BasePart?, BasePart?, Humanoid?)
-    local char = resolveCharacterModel(player)
-    if char == nil or not char:IsDescendantOf(Workspace) then
-        return nil, nil, nil, nil
+local function resolveAimPart(entry: TargetEntry): BasePart
+    if State.AimHeadBone then
+        return entry.Head
     end
-
-    local humanoid = char:FindFirstChildOfClass("Humanoid")
-    if humanoid == nil or humanoid.Health <= 0 then
-        return nil, nil, nil, nil
+    local torso = entry.Model:FindFirstChild("UpperTorso") or entry.Model:FindFirstChild("Torso")
+    if torso ~= nil and torso:IsA("BasePart") then
+        return torso
     end
-
-    local head = char:FindFirstChild("Head")
-    local root = char:FindFirstChild("HumanoidRootPart")
-    if head == nil or not head:IsA("BasePart") or root == nil or not root:IsA("BasePart") then
-        return nil, nil, nil, nil
-    end
-
-    return char, head, root, humanoid
+    return entry.Root
 end
 
 local function isPartVisible(origin: Vector3, targetPart: BasePart, localChar: Model?, targetChar: Model): boolean
@@ -1007,7 +1105,7 @@ end
 local inputBeganConn = UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
     if input.KeyCode == State.MenuToggleKey and not gameProcessed then
         State.MenuOpen = not State.MenuOpen
-        updateUiPanel(lastTargetName, lastEnemyCount, lastAimActive)
+        updateUiPanel(lastTargetName, lastTargetCount, lastAimActive)
         return
     end
 
@@ -1039,7 +1137,7 @@ local inputEndedConn = UserInputService.InputEnded:Connect(function(input: Input
     if input.UserInputType == Enum.UserInputType.MouseButton1 then
         if State.BubblePressing and not State.BubbleDragging then
             State.MenuOpen = not State.MenuOpen
-            updateUiPanel(lastTargetName, lastEnemyCount, lastAimActive)
+            updateUiPanel(lastTargetName, lastTargetCount, lastAimActive)
         end
         State.BubblePressing = false
         State.BubbleDragging = false
@@ -1047,16 +1145,8 @@ local inputEndedConn = UserInputService.InputEnded:Connect(function(input: Input
     end
 end)
 
-local playerRemovingConn = Players.PlayerRemoving:Connect(function(player: Player)
-    local v = visuals[player]
-    if v ~= nil then
-        destroyEspVisual(v)
-        visuals[player] = nil
-    end
-end)
-
 envTable.PuffHubUnload = function()
-    destroyLoadingScreen()
+    destroyLoader()
     pcall(function()
         RunService:UnbindFromRenderStep(RENDER_BIND_NAME)
     end)
@@ -1066,12 +1156,9 @@ envTable.PuffHubUnload = function()
     if inputEndedConn.Connected then
         inputEndedConn:Disconnect()
     end
-    if playerRemovingConn.Connected then
-        playerRemovingConn:Disconnect()
-    end
-    for player, v in pairs(visuals) do
+    for k, v in pairs(visuals) do
         destroyEspVisual(v)
-        visuals[player] = nil
+        visuals[k] = nil
     end
     for _, obj in pairs(Ui) do
         if typeof(obj) == "table" then
@@ -1109,6 +1196,12 @@ RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value +
         return
     end
 
+    local now = os.clock()
+    if now - lastScanClock >= SCAN_INTERVAL_SEC then
+        lastScanClock = now
+        cachedTargets = scanTargets()
+    end
+
     local vp = camera.ViewportSize
     local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
 
@@ -1119,55 +1212,47 @@ RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value +
         safeSet(Ui.FovRing, "Radius", State.FovRadiusPx)
     end
 
-    local localChar, localHead, localRoot = getCharacterParts(localPlayer)
-    local localOrigin = if localRoot ~= nil
+    local localChar = localPlayer.Character
+    local localRoot = if localChar ~= nil then localChar:FindFirstChild("HumanoidRootPart") else nil
+    local localOrigin = if localRoot ~= nil and localRoot:IsA("BasePart")
         then localRoot.Position
-        elseif localHead ~= nil then localHead.Position
         else camera.CFrame.Position
 
+    local activeKeys: { [string]: boolean } = {}
     local bestAimPos: Vector3? = nil
     local bestAimName = "None"
     local bestFovDist = State.FovRadiusPx
-    local enemyCount = 0
+    local targetCount = 0
 
-    for _, player in ipairs(Players:GetPlayers()) do
-        if player == localPlayer then
+    for _, entry in ipairs(cachedTargets) do
+        if entry.Humanoid.Health <= 0 or not entry.Model:IsDescendantOf(Workspace) then
             continue
         end
 
-        local vis = ensureEspVisual(player)
+        activeKeys[entry.Key] = true
+        targetCount += 1
 
-        if not isEnemy(player) then
-            if vis ~= nil then
-                hideEspVisual(vis)
-            end
-            continue
-        end
-
-        local char, head, root, humanoid = getCharacterParts(player)
-        if char == nil or head == nil or root == nil or humanoid == nil then
-            if vis ~= nil then
-                hideEspVisual(vis)
-            end
-            continue
-        end
-
-        enemyCount += 1
+        local vis = ensureEspVisual(entry.Key)
 
         if vis ~= nil and vis.Highlight ~= nil then
             local hlOn = State.EspEnabled and State.WallhackEnabled
             pcall(function()
-                vis.Highlight.Adornee = char
-                vis.Highlight.Enabled = hlOn
+                if vis.Highlight.Adornee ~= entry.Model then
+                    vis.Highlight.Adornee = entry.Model
+                end
+                if vis.Highlight.Enabled ~= hlOn then
+                    vis.Highlight.Enabled = hlOn
+                end
             end)
         end
 
-        local topWorld = head.Position + Vector3.new(0, head.Size.Y * 0.65, 0)
-        local bottomWorld = root.Position - Vector3.new(0, root.Size.Y * 0.5 + 2.2, 0)
+        local topWorld = entry.Head.Position + Vector3.new(0, entry.Head.Size.Y * 0.65, 0)
+        local bottomWorld = entry.Root.Position - Vector3.new(0, entry.Root.Size.Y * 0.5 + 2.2, 0)
 
         local top2D = projectScreen(camera, topWorld)
         local bottom2D = projectScreen(camera, bottomWorld)
-        local head2D = projectScreen(camera, head.Position)
+        local aimPart = resolveAimPart(entry)
+        local aim2D = projectScreen(camera, aimPart.Position)
 
         if top2D ~= nil and bottom2D ~= nil then
             local boxH = math.abs(bottom2D.Y - top2D.Y)
@@ -1176,14 +1261,16 @@ RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value +
                 local midX = (top2D.X + bottom2D.X) * 0.5
                 local leftX = midX - boxW * 0.5
                 local topY = math.min(top2D.Y, bottom2D.Y)
-                local distStuds = (root.Position - localOrigin).Magnitude
-                local enemyColor = Color3.fromRGB(255, 84, 102)
+                local distStuds = (entry.Root.Position - localOrigin).Magnitude
+                local targetColor = if entry.IsDummy
+                    then Color3.fromRGB(255, 188, 72)
+                    else Color3.fromRGB(255, 84, 102)
                 local skelColor = Color3.fromRGB(115, 224, 255)
 
                 if vis ~= nil and State.EspEnabled then
-                    renderCornerBox(vis.Corners, leftX, topY, boxW, boxH, enemyColor, State.CornerBoxes)
+                    renderCornerBox(vis.Corners, leftX, topY, boxW, boxH, targetColor, State.CornerBoxes)
 
-                    local hpRatio = math.clamp(humanoid.Health / math.max(1.0, humanoid.MaxHealth), 0.0, 1.0)
+                    local hpRatio = math.clamp(entry.Humanoid.Health / math.max(1.0, entry.Humanoid.MaxHealth), 0.0, 1.0)
                     safeSet(vis.HpBg, "Visible", State.HealthBarEnabled)
                     safeSet(vis.HpFill, "Visible", State.HealthBarEnabled)
                     if State.HealthBarEnabled then
@@ -1199,35 +1286,38 @@ RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value +
                     if State.LinesEnabled then
                         safeSet(vis.Line, "From", Vector2.new(center.X, vp.Y))
                         safeSet(vis.Line, "To", Vector2.new(midX, topY + boxH))
-                        safeSet(vis.Line, "Color", enemyColor)
+                        safeSet(vis.Line, "Color", targetColor)
                     end
 
                     safeSet(vis.Label, "Visible", true)
-                    safeSet(vis.Label, "Text", string.format("%s [%.0f] HP:%.0f", player.Name, distStuds, humanoid.Health))
+                    safeSet(vis.Label, "Text", string.format("%s [%.0f] HP:%.0f", entry.Name, distStuds, entry.Humanoid.Health))
                     safeSet(vis.Label, "Position", Vector2.new(midX, topY - 16))
 
-                    renderSkeleton(char, camera, vis.Bones, State.SkeletonEnabled, skelColor)
+                    renderSkeleton(entry.Model, camera, vis.Bones, State.SkeletonEnabled, skelColor)
                 elseif vis ~= nil then
                     hideEspVisual(vis)
                 end
 
-                if head2D ~= nil then
-                    local d = (head2D - center).Magnitude
-                    if d < bestFovDist and isPartVisible(camera.CFrame.Position, head, localChar, char) then
+                if aim2D ~= nil then
+                    local d = (aim2D - center).Magnitude
+                    if d < bestFovDist and isPartVisible(camera.CFrame.Position, aimPart, localChar, entry.Model) then
                         bestFovDist = d
-                        bestAimPos = head.Position
-                        bestAimName = player.Name
+                        bestAimPos = aimPart.Position
+                        bestAimName = entry.Name
                     end
                 end
-            else
-                if vis ~= nil then
-                    hideEspVisual(vis)
-                end
-            end
-        else
-            if vis ~= nil then
+            elseif vis ~= nil then
                 hideEspVisual(vis)
             end
+        elseif vis ~= nil then
+            hideEspVisual(vis)
+        end
+    end
+
+    -- Hide visuals for targets that despawned or died since last scan.
+    for k, v in pairs(visuals) do
+        if not activeKeys[k] then
+            hideEspVisual(v)
         end
     end
 
@@ -1238,7 +1328,7 @@ RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value +
     end
 
     lastTargetName = bestAimName
-    lastEnemyCount = enemyCount
+    lastTargetCount = targetCount
     lastAimActive = locking
-    updateUiPanel(bestAimName, enemyCount, locking)
+    updateUiPanel(bestAimName, targetCount, locking)
 end)
