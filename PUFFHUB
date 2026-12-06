@@ -1,5 +1,5 @@
 --!strict
--- PUFFHUB // Smooth RIVALS Script: Loader + Navy UI + Larger Draggable Bubble + Simple ESP/Skeleton + Aimbot.
+-- PUFFHUB // RIVALS Combined Script: Loader + Clickable/Draggable ScreenGui + Bubble + ESP/Skeleton + Close-Range Safe Aimbot.
 
 if not game:IsLoaded() then
     game.Loaded:Wait()
@@ -9,8 +9,9 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
+local CoreGui = game:GetService("CoreGui")
 
-local RENDER_BIND_NAME = "PuffHubRivalsAimAssistLoop"
+local RENDER_BIND_NAME = "PuffHubRivalsStableLoop"
 local DISCORD_INVITE = "https://discord.gg/qaXwwMSMka"
 
 local envTable: { [string]: any } = if typeof(getgenv) == "function" then getgenv() else _G
@@ -40,7 +41,9 @@ end
 local function safeSet(obj: any, prop: string, val: any)
     if obj ~= nil then
         pcall(function()
-            obj[prop] = val
+            if obj[prop] ~= val then
+                obj[prop] = val
+            end
         end)
     end
 end
@@ -53,13 +56,34 @@ local function safeRemove(obj: any)
     end
 end
 
+local function getGuiParent(): Instance
+    local ok, cg = pcall(function()
+        return CoreGui
+    end)
+    if ok and cg ~= nil then
+        local testOk = pcall(function()
+            local f = Instance.new("Folder")
+            f.Parent = cg
+            f:Destroy()
+        end)
+        if testOk then
+            return cg
+        end
+    end
+    local lp = Players.LocalPlayer
+    if lp ~= nil then
+        return lp:WaitForChild("PlayerGui")
+    end
+    return Workspace
+end
+
 local function getScreenSize(): Vector2
     local cam = Workspace.CurrentCamera
     if cam ~= nil and cam.ViewportSize.X > 1 and cam.ViewportSize.Y > 1 then
         return cam.ViewportSize
     end
-    local mouseLoc = UserInputService:GetMouseLocation()
-    return Vector2.new(math.max(1280, mouseLoc.X), math.max(720, mouseLoc.Y))
+    local m = UserInputService:GetMouseLocation()
+    return Vector2.new(math.max(1280, m.X), math.max(720, m.Y))
 end
 
 -- Execution Loading Screen
@@ -113,7 +137,7 @@ local LoaderUi = {
         Center = true,
         Outline = true,
         Color = Color3.fromRGB(218, 236, 255),
-        Text = "Booting...",
+        Text = "Starting...",
     }),
     Pct = makeDrawing("Text", {
         Visible = true,
@@ -195,7 +219,7 @@ while localPlayer == nil do
     task.wait()
 end
 
-pctNow = stepLoader(pctNow, 0.75, "Preparing Camera & Aimbot...")
+pctNow = stepLoader(pctNow, 0.75, "Building PUFFHUB Interface...")
 while Workspace.CurrentCamera == nil do
     Workspace:GetPropertyChangedSignal("CurrentCamera"):Wait()
     task.wait()
@@ -216,16 +240,15 @@ local State = {
     AimbotEnabled = true,
     AimHoldToggle = true,
     AimHeadBone = true,
-    VisCheckEnabled = false,
     TeamCheck = false,
     IncludeDummies = true,
 
-    FovRadiusPx = 170.0,        -- Uncalibrated default.
+    FovRadiusPx = 175.0,        -- Uncalibrated default.
     FovMinPx = 40.0,
     FovMaxPx = 500.0,
     FovStepPx = 20.0,
 
-    AimAssist = 65.0,           -- Adjustable 0 to 100 (uncalibrated default).
+    AimAssist = 80.0,           -- Adjustable 0 to 100 (uncalibrated default).
     AssistMin = 0.0,
     AssistMax = 100.0,
     AssistStep = 10.0,
@@ -233,19 +256,6 @@ local State = {
     MenuToggleKey = Enum.KeyCode.RightShift,
     AimKeyMouse = Enum.UserInputType.MouseButton2,
     AimKeyFallback = Enum.KeyCode.E,
-
-    BubbleVisible = true,
-    BubblePos = Vector2.new(48, 52),
-    BubbleRadiusPx = 33.0,      -- Slightly larger draggable PUFF bubble.
-    BubblePressPos = Vector2.zero,
-    BubblePressing = false,
-    BubbleDragging = false,
-    DragThresholdPx = 5.0,
-
-    PanelPos = Vector2.new(24, 96),
-    PanelSize = Vector2.new(314, 368),
-    PanelDragging = false,
-    PanelDragOffset = Vector2.zero,
 }
 
 envTable.PuffHubState = State
@@ -397,404 +407,354 @@ local function ensureEspVisual(key: string): EspVisual?
     return created
 end
 
-type ButtonWidget = {
-    Bg: any,
-    Border: any,
-    Text: any,
-}
+-- Real Clickable / Draggable ScreenGui + Larger PUFF Bubble
+local guiParent = getGuiParent()
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "PuffHubRivalsGui"
+screenGui.ResetOnSpawn = false
+screenGui.IgnoreGuiInset = true
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.DisplayOrder = 999999
+screenGui.Parent = guiParent
 
-local function makeButton(): ButtonWidget
-    return {
-        Bg = makeDrawing("Square", {
-            Visible = false,
-            Filled = true,
-            Thickness = 1,
-            Color = Color3.fromRGB(18, 42, 86),
-            Transparency = 0.90,
-        }),
-        Border = makeDrawing("Square", {
-            Visible = false,
-            Filled = false,
-            Thickness = 1.3,
-            Color = Color3.fromRGB(82, 166, 255),
-            Transparency = 0.96,
-        }),
-        Text = makeDrawing("Text", {
-            Visible = false,
-            Size = 12,
-            Center = true,
-            Outline = true,
-            Color = Color3.fromRGB(240, 248, 255),
-        }),
-    }
+local bubbleBtn = Instance.new("TextButton")
+bubbleBtn.Name = "PuffBubble"
+bubbleBtn.Size = UDim2.fromOffset(70, 70)
+bubbleBtn.Position = UDim2.fromOffset(18, 22)
+bubbleBtn.BackgroundColor3 = Color3.fromRGB(10, 25, 56)
+bubbleBtn.BackgroundTransparency = 0.22
+bubbleBtn.TextColor3 = Color3.fromRGB(244, 250, 255)
+bubbleBtn.Text = "PUFF\nHUB"
+bubbleBtn.Font = Enum.Font.GothamBold
+bubbleBtn.TextSize = 14
+bubbleBtn.AutoButtonColor = true
+bubbleBtn.Active = true
+bubbleBtn.Parent = screenGui
+
+local bubbleCorner = Instance.new("UICorner")
+bubbleCorner.CornerRadius = UDim.new(1, 0)
+bubbleCorner.Parent = bubbleBtn
+
+local bubbleStroke = Instance.new("UIStroke")
+bubbleStroke.Color = Color3.fromRGB(96, 188, 255)
+bubbleStroke.Thickness = 2.5
+bubbleStroke.Parent = bubbleBtn
+
+local panelFrame = Instance.new("Frame")
+panelFrame.Name = "PuffHubPanel"
+panelFrame.Size = UDim2.fromOffset(316, 376)
+panelFrame.Position = UDim2.fromOffset(18, 102)
+panelFrame.BackgroundColor3 = Color3.fromRGB(8, 18, 40)
+panelFrame.BackgroundTransparency = 0.34
+panelFrame.BorderSizePixel = 0
+panelFrame.Active = true
+panelFrame.Visible = State.MenuOpen
+panelFrame.Parent = screenGui
+
+local panelCorner = Instance.new("UICorner")
+panelCorner.CornerRadius = UDim.new(0, 10)
+panelCorner.Parent = panelFrame
+
+local panelStroke = Instance.new("UIStroke")
+panelStroke.Color = Color3.fromRGB(82, 168, 255)
+panelStroke.Thickness = 1.8
+panelStroke.Parent = panelFrame
+
+local headerFrame = Instance.new("Frame")
+headerFrame.Name = "Header"
+headerFrame.Size = UDim2.new(1, 0, 0, 48)
+headerFrame.Position = UDim2.fromOffset(0, 0)
+headerFrame.BackgroundColor3 = Color3.fromRGB(14, 34, 74)
+headerFrame.BackgroundTransparency = 0.25
+headerFrame.BorderSizePixel = 0
+headerFrame.Active = true
+headerFrame.Parent = panelFrame
+
+local headerCorner = Instance.new("UICorner")
+headerCorner.CornerRadius = UDim.new(0, 10)
+headerCorner.Parent = headerFrame
+
+local titleLabel = Instance.new("TextLabel")
+titleLabel.Size = UDim2.new(1, -86, 0, 22)
+titleLabel.Position = UDim2.fromOffset(12, 4)
+titleLabel.BackgroundTransparency = 1
+titleLabel.Text = "PUFFHUB // RIVALS"
+titleLabel.TextColor3 = Color3.fromRGB(245, 251, 255)
+titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+titleLabel.Font = Enum.Font.GothamBold
+titleLabel.TextSize = 15
+titleLabel.Parent = headerFrame
+
+local discordLabel = Instance.new("TextLabel")
+discordLabel.Size = UDim2.new(1, -16, 0, 18)
+discordLabel.Position = UDim2.fromOffset(12, 26)
+discordLabel.BackgroundTransparency = 1
+discordLabel.Text = DISCORD_INVITE
+discordLabel.TextColor3 = Color3.fromRGB(132, 210, 255)
+discordLabel.TextXAlignment = Enum.TextXAlignment.Left
+discordLabel.Font = Enum.Font.Gotham
+discordLabel.TextSize = 11
+discordLabel.Parent = headerFrame
+
+local closeXBtn = Instance.new("TextButton")
+closeXBtn.Size = UDim2.fromOffset(32, 24)
+closeXBtn.Position = UDim2.new(1, -40, 0, 5)
+closeXBtn.BackgroundColor3 = Color3.fromRGB(36, 76, 148)
+closeXBtn.BackgroundTransparency = 0.15
+closeXBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+closeXBtn.Text = "X"
+closeXBtn.Font = Enum.Font.GothamBold
+closeXBtn.TextSize = 13
+closeXBtn.Parent = headerFrame
+
+local closeXCorner = Instance.new("UICorner")
+closeXCorner.CornerRadius = UDim.new(0, 6)
+closeXCorner.Parent = closeXBtn
+
+local statsLabel = Instance.new("TextLabel")
+statsLabel.Size = UDim2.new(1, -20, 0, 56)
+statsLabel.Position = UDim2.fromOffset(10, 54)
+statsLabel.BackgroundColor3 = Color3.fromRGB(11, 26, 56)
+statsLabel.BackgroundTransparency = 0.40
+statsLabel.TextColor3 = Color3.fromRGB(224, 240, 255)
+statsLabel.TextXAlignment = Enum.TextXAlignment.Left
+statsLabel.TextYAlignment = Enum.TextYAlignment.Center
+statsLabel.Font = Enum.Font.GothamMedium
+statsLabel.TextSize = 12
+statsLabel.Text = "Targets: 0 | Aim: IDLE\nFOV: 175px | Assist: 80/100\nLocked: None"
+statsLabel.Parent = panelFrame
+
+local statsCorner = Instance.new("UICorner")
+statsCorner.CornerRadius = UDim.new(0, 6)
+statsCorner.Parent = statsLabel
+
+local function createGridButton(text: string, x: number, y: number, w: number, h: number): TextButton
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.fromOffset(w, h)
+    btn.Position = UDim2.fromOffset(x, y)
+    btn.BackgroundColor3 = Color3.fromRGB(22, 62, 134)
+    btn.BackgroundTransparency = 0.18
+    btn.TextColor3 = Color3.fromRGB(244, 250, 255)
+    btn.Text = text
+    btn.Font = Enum.Font.GothamBold
+    btn.TextSize = 12
+    btn.AutoButtonColor = true
+    btn.Parent = panelFrame
+
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, 6)
+    c.Parent = btn
+
+    local s = Instance.new("UIStroke")
+    s.Color = Color3.fromRGB(92, 178, 255)
+    s.Thickness = 1.2
+    s.Parent = btn
+
+    return btn
 end
 
-local function safeRemoveButton(btn: ButtonWidget)
-    safeRemove(btn.Bg)
-    safeRemove(btn.Border)
-    safeRemove(btn.Text)
-end
-
-local Ui = {
-    BubbleHalo = makeDrawing("Circle", {
-        Visible = false,
-        Filled = false,
-        Thickness = 1.4,
-        NumSides = 56,
-        Color = Color3.fromRGB(124, 204, 255),
-        Transparency = 0.55,
-    }),
-    BubbleFill = makeDrawing("Circle", {
-        Visible = false,
-        Filled = true,
-        Thickness = 1.5,
-        NumSides = 56,
-        Color = Color3.fromRGB(10, 24, 52),
-        Transparency = 0.65,
-    }),
-    BubbleRing = makeDrawing("Circle", {
-        Visible = false,
-        Filled = false,
-        Thickness = 2.4,
-        NumSides = 56,
-        Color = Color3.fromRGB(88, 178, 255),
-        Transparency = 0.98,
-    }),
-    BubbleLogo = makeDrawing("Text", {
-        Visible = false,
-        Size = 13,
-        Center = true,
-        Outline = true,
-        Color = Color3.fromRGB(244, 250, 255),
-    }),
-    BubbleSub = makeDrawing("Text", {
-        Visible = false,
-        Size = 10,
-        Center = true,
-        Outline = true,
-        Color = Color3.fromRGB(130, 206, 255),
-    }),
-    BubbleDot = makeDrawing("Circle", {
-        Visible = false,
-        Filled = true,
-        NumSides = 20,
-        Thickness = 1,
-        Color = Color3.fromRGB(72, 232, 140),
-        Transparency = 1.0,
-    }),
-
-    PanelBg = makeDrawing("Square", {
-        Visible = false,
-        Filled = true,
-        Thickness = 1,
-        Color = Color3.fromRGB(8, 18, 40),
-        Transparency = 0.48,
-    }),
-    PanelBorder = makeDrawing("Square", {
-        Visible = false,
-        Filled = false,
-        Thickness = 1.6,
-        Color = Color3.fromRGB(74, 154, 248),
-        Transparency = 0.92,
-    }),
-    HeaderBg = makeDrawing("Square", {
-        Visible = false,
-        Filled = true,
-        Thickness = 1,
-        Color = Color3.fromRGB(14, 34, 74),
-        Transparency = 0.68,
-    }),
-    HeaderBadge = makeDrawing("Square", {
-        Visible = false,
-        Filled = true,
-        Thickness = 1,
-        Color = Color3.fromRGB(36, 98, 186),
-        Transparency = 0.92,
-    }),
-    HeaderLine = makeDrawing("Line", {
-        Visible = false,
-        Thickness = 2,
-        Color = Color3.fromRGB(96, 186, 255),
-        Transparency = 0.96,
-    }),
-    TitleText = makeDrawing("Text", {
-        Visible = false,
-        Size = 15,
-        Center = false,
-        Outline = true,
-        Color = Color3.fromRGB(244, 250, 255),
-    }),
-    BadgeText = makeDrawing("Text", {
-        Visible = false,
-        Size = 10,
-        Center = true,
-        Outline = true,
-        Color = Color3.fromRGB(235, 248, 255),
-    }),
-    DiscordText = makeDrawing("Text", {
-        Visible = false,
-        Size = 11,
-        Center = false,
-        Outline = true,
-        Color = Color3.fromRGB(132, 208, 255),
-    }),
-    StatsText = makeDrawing("Text", {
-        Visible = false,
-        Size = 13,
-        Center = false,
-        Outline = true,
-        Color = Color3.fromRGB(220, 236, 255),
-    }),
-    FooterText = makeDrawing("Text", {
-        Visible = false,
-        Size = 11,
-        Center = false,
-        Outline = true,
-        Color = Color3.fromRGB(142, 198, 255),
-    }),
-
-    BtnCloseX = makeButton(),
-    BtnEsp = makeButton(),
-    BtnAim = makeButton(),
-    BtnSkel = makeButton(),
-    BtnHold = makeButton(),
-    BtnBone = makeButton(),
-    BtnDummy = makeButton(),
-    BtnFovMinus = makeButton(),
-    BtnFovPlus = makeButton(),
-    BtnAsMinus = makeButton(),
-    BtnAsPlus = makeButton(),
-    BtnCloseBar = makeButton(),
-
-    FovRing = makeDrawing("Circle", {
-        Visible = false,
-        Thickness = 1.4,
-        NumSides = 64,
-        Filled = false,
-        Color = Color3.fromRGB(96, 186, 255),
-        Transparency = 0.88,
-    }),
-}
-
-type RectBox = { x: number, y: number, w: number, h: number }
-
-local function getButtonRects(): { [string]: RectBox }
-    local px = State.PanelPos.X
-    local py = State.PanelPos.Y
-    local pw = State.PanelSize.X
-    return {
-        close_x = { x = px + pw - 36, y = py + 5, w = 30, h = 22 },
-        toggle_esp = { x = px + 10, y = py + 124, w = 144, h = 24 },
-        toggle_aim = { x = px + 160, y = py + 124, w = 144, h = 24 },
-        toggle_skel = { x = px + 10, y = py + 154, w = 144, h = 24 },
-        toggle_hold = { x = px + 160, y = py + 154, w = 144, h = 24 },
-        toggle_bone = { x = px + 10, y = py + 184, w = 144, h = 24 },
-        toggle_dummy = { x = px + 160, y = py + 184, w = 144, h = 24 },
-        fov_minus = { x = px + 10, y = py + 216, w = 69, h = 24 },
-        fov_plus = { x = px + 85, y = py + 216, w = 69, h = 24 },
-        as_minus = { x = px + 160, y = py + 216, w = 69, h = 24 },
-        as_plus = { x = px + 235, y = py + 216, w = 69, h = 24 },
-        close_bar = { x = px + 10, y = py + 248, w = pw - 20, h = 26 },
-    }
-end
-
-local function pointInRect(pt: Vector2, r: RectBox): boolean
-    local pad = 5.0
-    return pt.X >= (r.x - pad)
-        and pt.X <= (r.x + r.w + pad)
-        and pt.Y >= (r.y - pad)
-        and pt.Y <= (r.y + r.h + pad)
-end
-
-local function drawButton(btn: ButtonWidget, r: RectBox, label: string, active: boolean, show: boolean)
-    safeSet(btn.Bg, "Visible", show)
-    safeSet(btn.Border, "Visible", show)
-    safeSet(btn.Text, "Visible", show)
-    if not show then
-        return
+local function styleToggleButton(btn: TextButton, label: string, active: boolean)
+    btn.Text = label
+    btn.BackgroundColor3 = if active then Color3.fromRGB(26, 74, 158) else Color3.fromRGB(15, 28, 54)
+    local stroke = btn:FindFirstChildOfClass("UIStroke")
+    if stroke ~= nil then
+        stroke.Color = if active then Color3.fromRGB(112, 198, 255) else Color3.fromRGB(58, 96, 152)
     end
-
-    safeSet(btn.Bg, "Position", Vector2.new(r.x, r.y))
-    safeSet(btn.Bg, "Size", Vector2.new(r.w, r.h))
-    safeSet(btn.Bg, "Color", if active then Color3.fromRGB(24, 68, 142) else Color3.fromRGB(13, 24, 48))
-
-    safeSet(btn.Border, "Position", Vector2.new(r.x, r.y))
-    safeSet(btn.Border, "Size", Vector2.new(r.w, r.h))
-    safeSet(btn.Border, "Color", if active then Color3.fromRGB(104, 192, 255) else Color3.fromRGB(54, 92, 148))
-
-    safeSet(btn.Text, "Text", label)
-    safeSet(btn.Text, "Position", Vector2.new(r.x + r.w * 0.5, r.y + 6))
 end
 
-local function updateBubbleLogo(aimActive: boolean)
-    local vis = State.BubbleVisible
-    safeSet(Ui.BubbleHalo, "Visible", vis)
-    safeSet(Ui.BubbleFill, "Visible", vis)
-    safeSet(Ui.BubbleRing, "Visible", vis)
-    safeSet(Ui.BubbleLogo, "Visible", vis)
-    safeSet(Ui.BubbleSub, "Visible", vis)
-    safeSet(Ui.BubbleDot, "Visible", vis)
-    if not vis then
-        return
-    end
+local btnEsp = createGridButton("ESP: ON", 10, 118, 144, 28)
+local btnAim = createGridButton("AIM: ON", 162, 118, 144, 28)
+local btnSkel = createGridButton("SKEL: ON", 10, 152, 144, 28)
+local btnAuto = createGridButton("AUTO: ON", 162, 152, 144, 28)
+local btnBone = createGridButton("BONE: HEAD", 10, 186, 144, 28)
+local btnDummy = createGridButton("DUMMIES: ON", 162, 186, 144, 28)
 
-    local p = State.BubblePos
-    local rad = State.BubbleRadiusPx
+local btnFovMinus = createGridButton("- FOV", 10, 222, 70, 28)
+local btnFovPlus = createGridButton("+ FOV", 84, 222, 70, 28)
+local btnAsMinus = createGridButton("- AST", 162, 222, 70, 28)
+local btnAsPlus = createGridButton("+ AST", 236, 222, 70, 28)
 
-    safeSet(Ui.BubbleHalo, "Position", p)
-    safeSet(Ui.BubbleHalo, "Radius", rad + 5.0)
-    safeSet(Ui.BubbleFill, "Position", p)
-    safeSet(Ui.BubbleFill, "Radius", rad)
-    safeSet(Ui.BubbleFill, "Color", if State.MenuOpen then Color3.fromRGB(14, 34, 74) else Color3.fromRGB(8, 18, 40))
-    safeSet(Ui.BubbleRing, "Position", p)
-    safeSet(Ui.BubbleRing, "Radius", rad)
-    safeSet(Ui.BubbleRing, "Color", if State.MenuOpen then Color3.fromRGB(96, 186, 255) else Color3.fromRGB(68, 134, 212))
-    safeSet(Ui.BubbleLogo, "Text", "PUFF")
-    safeSet(Ui.BubbleLogo, "Position", Vector2.new(p.X, p.Y - 12))
-    safeSet(Ui.BubbleSub, "Text", if State.MenuOpen then "HUB" else "OPEN")
-    safeSet(Ui.BubbleSub, "Position", Vector2.new(p.X, p.Y + 3))
-    safeSet(Ui.BubbleDot, "Position", Vector2.new(p.X + rad * 0.68, p.Y - rad * 0.68))
-    safeSet(Ui.BubbleDot, "Radius", 5.0)
-    safeSet(Ui.BubbleDot, "Color",
-        if aimActive then Color3.fromRGB(255, 196, 72)
-        elseif State.AimbotEnabled then Color3.fromRGB(72, 232, 140)
-        else Color3.fromRGB(140, 156, 184))
-end
+local btnClosePanel = createGridButton("CLOSE UI (TAP PUFF BUBBLE TO OPEN)", 10, 258, 296, 30)
+
+local footerLabel = Instance.new("TextLabel")
+footerLabel.Size = UDim2.new(1, -20, 0, 66)
+footerLabel.Position = UDim2.fromOffset(10, 296)
+footerLabel.BackgroundTransparency = 1
+footerLabel.TextColor3 = Color3.fromRGB(148, 204, 255)
+footerLabel.TextXAlignment = Enum.TextXAlignment.Left
+footerLabel.TextYAlignment = Enum.TextYAlignment.Top
+footerLabel.Font = Enum.Font.Gotham
+footerLabel.TextSize = 11
+footerLabel.Text = "• AUTO ON locks inside FOV; AUTO OFF uses RMB / E\n• Close-range clamp prevents close-combat snap jitter\n• Drag PUFF bubble anywhere; tap to open/close"
+footerLabel.Parent = panelFrame
+
+local fovRing = makeDrawing("Circle", {
+    Visible = false,
+    Thickness = 1.4,
+    NumSides = 64,
+    Filled = false,
+    Color = Color3.fromRGB(96, 186, 255),
+    Transparency = 0.88,
+})
 
 local lastTargetName = "None"
 local lastTargetCount = 0
 local lastAimActive = false
 
-local function updateUiPanel(targetName: string, targetCount: number, aimActive: boolean)
-    updateBubbleLogo(aimActive)
+local function refreshGuiVisuals()
+    panelFrame.Visible = State.MenuOpen
+    bubbleBtn.Text = if State.MenuOpen then "PUFF\nHUB" else "PUFF\nOPEN"
+    bubbleStroke.Color = if lastAimActive
+        then Color3.fromRGB(255, 200, 82)
+        elseif State.AimbotEnabled then Color3.fromRGB(96, 188, 255)
+        else Color3.fromRGB(120, 140, 170)
 
-    local show = State.MenuOpen
-    safeSet(Ui.PanelBg, "Visible", show)
-    safeSet(Ui.PanelBorder, "Visible", show)
-    safeSet(Ui.HeaderBg, "Visible", show)
-    safeSet(Ui.HeaderBadge, "Visible", show)
-    safeSet(Ui.HeaderLine, "Visible", show)
-    safeSet(Ui.TitleText, "Visible", show)
-    safeSet(Ui.BadgeText, "Visible", show)
-    safeSet(Ui.DiscordText, "Visible", show)
-    safeSet(Ui.StatsText, "Visible", show)
-    safeSet(Ui.FooterText, "Visible", show)
+    styleToggleButton(btnEsp, "ESP: " .. (if State.EspEnabled then "ON" else "OFF"), State.EspEnabled)
+    styleToggleButton(btnAim, "AIM: " .. (if State.AimbotEnabled then "ON" else "OFF"), State.AimbotEnabled)
+    styleToggleButton(btnSkel, "SKEL: " .. (if State.SkeletonEnabled then "ON" else "OFF"), State.SkeletonEnabled)
+    styleToggleButton(btnAuto, "AUTO: " .. (if State.AimHoldToggle then "ON" else "OFF"), State.AimHoldToggle)
+    styleToggleButton(btnBone, "BONE: " .. (if State.AimHeadBone then "HEAD" else "BODY"), State.AimHeadBone)
+    styleToggleButton(btnDummy, "DUMMIES: " .. (if State.IncludeDummies then "ON" else "OFF"), State.IncludeDummies)
 
-    local rects = getButtonRects()
-    drawButton(Ui.BtnCloseX, rects.close_x, "X", false, show)
-    drawButton(Ui.BtnEsp, rects.toggle_esp, "ESP: " .. (if State.EspEnabled then "ON" else "OFF"), State.EspEnabled, show)
-    drawButton(Ui.BtnAim, rects.toggle_aim, "AIM: " .. (if State.AimbotEnabled then "ON" else "OFF"), State.AimbotEnabled, show)
-    drawButton(Ui.BtnSkel, rects.toggle_skel, "SKEL: " .. (if State.SkeletonEnabled then "ON" else "OFF"), State.SkeletonEnabled, show)
-    drawButton(Ui.BtnHold, rects.toggle_hold, "AUTO: " .. (if State.AimHoldToggle then "ON" else "OFF"), State.AimHoldToggle, show)
-    drawButton(Ui.BtnBone, rects.toggle_bone, "BONE: " .. (if State.AimHeadBone then "HEAD" else "BODY"), State.AimHeadBone, show)
-    drawButton(Ui.BtnDummy, rects.toggle_dummy, "DUMMIES: " .. (if State.IncludeDummies then "ON" else "OFF"), State.IncludeDummies, show)
-    drawButton(Ui.BtnFovMinus, rects.fov_minus, "- FOV", true, show)
-    drawButton(Ui.BtnFovPlus, rects.fov_plus, "+ FOV", true, show)
-    drawButton(Ui.BtnAsMinus, rects.as_minus, "- AST", true, show)
-    drawButton(Ui.BtnAsPlus, rects.as_plus, "+ AST", true, show)
-    drawButton(Ui.BtnCloseBar, rects.close_bar, "CLOSE UI (TAP PUFF BUBBLE TO OPEN)", false, show)
-
-    if not show then
-        return
-    end
-
-    local x = State.PanelPos.X
-    local y = State.PanelPos.Y
-    local w = State.PanelSize.X
-    local h = State.PanelSize.Y
-
-    safeSet(Ui.PanelBg, "Position", Vector2.new(x, y))
-    safeSet(Ui.PanelBg, "Size", Vector2.new(w, h))
-    safeSet(Ui.PanelBorder, "Position", Vector2.new(x, y))
-    safeSet(Ui.PanelBorder, "Size", Vector2.new(w, h))
-    safeSet(Ui.HeaderBg, "Position", Vector2.new(x, y))
-    safeSet(Ui.HeaderBg, "Size", Vector2.new(w, 46))
-    safeSet(Ui.HeaderBadge, "Position", Vector2.new(x + w - 102, y + 6))
-    safeSet(Ui.HeaderBadge, "Size", Vector2.new(58, 18))
-    safeSet(Ui.HeaderLine, "From", Vector2.new(x, y + 46))
-    safeSet(Ui.HeaderLine, "To", Vector2.new(x + w, y + 46))
-    safeSet(Ui.TitleText, "Text", "PUFFHUB")
-    safeSet(Ui.TitleText, "Position", Vector2.new(x + 10, y + 5))
-    safeSet(Ui.BadgeText, "Text", "RIVALS")
-    safeSet(Ui.BadgeText, "Position", Vector2.new(x + w - 73, y + 9))
-    safeSet(Ui.DiscordText, "Text", DISCORD_INVITE)
-    safeSet(Ui.DiscordText, "Position", Vector2.new(x + 10, y + 26))
-
-    local statsLines = {
-        string.format("Targets: %d   |   Aim: %s",
-            targetCount,
-            if aimActive then "LOCKING" else "IDLE"),
-        string.format("FOV: %.0fpx   |   Assist: %.0f/100",
-            State.FovRadiusPx,
-            State.AimAssist),
-        string.format("Locked: %s", targetName),
-    }
-    safeSet(Ui.StatsText, "Text", table.concat(statsLines, "\n"))
-    safeSet(Ui.StatsText, "Position", Vector2.new(x + 10, y + 52))
-
-    local footerLines = {
-        "AUTO ON locks in FOV; AUTO OFF uses RMB / E",
-        "Drag PUFF bubble to move; tap to close/open",
-    }
-    safeSet(Ui.FooterText, "Text", table.concat(footerLines, "\n"))
-    safeSet(Ui.FooterText, "Position", Vector2.new(x + 10, y + 284))
+    statsLabel.Text = string.format(
+        "Targets: %d   |   Aim: %s\nFOV: %.0fpx   |   Assist: %.0f/100\nLocked: %s",
+        lastTargetCount,
+        if lastAimActive then "LOCKING" else "IDLE",
+        State.FovRadiusPx,
+        State.AimAssist,
+        lastTargetName
+    )
 end
 
-local function handlePanelClick(m: Vector2): boolean
-    if not State.MenuOpen then
-        return false
-    end
-    local rects = getButtonRects()
-    local changed = false
-
-    if pointInRect(m, rects.close_x) or pointInRect(m, rects.close_bar) then
-        State.MenuOpen = false
-        State.PanelDragging = false
-        changed = true
-    elseif pointInRect(m, rects.toggle_esp) then
-        State.EspEnabled = not State.EspEnabled
-        changed = true
-    elseif pointInRect(m, rects.toggle_aim) then
-        State.AimbotEnabled = not State.AimbotEnabled
-        changed = true
-    elseif pointInRect(m, rects.toggle_skel) then
-        State.SkeletonEnabled = not State.SkeletonEnabled
-        changed = true
-    elseif pointInRect(m, rects.toggle_hold) then
-        State.AimHoldToggle = not State.AimHoldToggle
-        changed = true
-    elseif pointInRect(m, rects.toggle_bone) then
-        State.AimHeadBone = not State.AimHeadBone
-        changed = true
-    elseif pointInRect(m, rects.toggle_dummy) then
-        State.IncludeDummies = not State.IncludeDummies
-        changed = true
-    elseif pointInRect(m, rects.fov_minus) then
-        State.FovRadiusPx = math.clamp(State.FovRadiusPx - State.FovStepPx, State.FovMinPx, State.FovMaxPx)
-        changed = true
-    elseif pointInRect(m, rects.fov_plus) then
-        State.FovRadiusPx = math.clamp(State.FovRadiusPx + State.FovStepPx, State.FovMinPx, State.FovMaxPx)
-        changed = true
-    elseif pointInRect(m, rects.as_minus) then
-        State.AimAssist = math.clamp(State.AimAssist - State.AssistStep, State.AssistMin, State.AssistMax)
-        changed = true
-    elseif pointInRect(m, rects.as_plus) then
-        State.AimAssist = math.clamp(State.AimAssist + State.AssistStep, State.AssistMin, State.AssistMax)
-        changed = true
-    end
-
-    if changed then
-        updateUiPanel(lastTargetName, lastTargetCount, lastAimActive)
-    end
-    return changed
+local function setMenuOpen(open: boolean)
+    State.MenuOpen = open
+    refreshGuiVisuals()
 end
 
-local function isPointInBubble(pt: Vector2): boolean
-    if not State.BubbleVisible then
-        return false
+closeXBtn.MouseButton1Click:Connect(function()
+    setMenuOpen(false)
+end)
+
+btnClosePanel.MouseButton1Click:Connect(function()
+    setMenuOpen(false)
+end)
+
+btnEsp.MouseButton1Click:Connect(function()
+    State.EspEnabled = not State.EspEnabled
+    refreshGuiVisuals()
+end)
+
+btnAim.MouseButton1Click:Connect(function()
+    State.AimbotEnabled = not State.AimbotEnabled
+    refreshGuiVisuals()
+end)
+
+btnSkel.MouseButton1Click:Connect(function()
+    State.SkeletonEnabled = not State.SkeletonEnabled
+    refreshGuiVisuals()
+end)
+
+btnAuto.MouseButton1Click:Connect(function()
+    State.AimHoldToggle = not State.AimHoldToggle
+    refreshGuiVisuals()
+end)
+
+btnBone.MouseButton1Click:Connect(function()
+    State.AimHeadBone = not State.AimHeadBone
+    refreshGuiVisuals()
+end)
+
+btnDummy.MouseButton1Click:Connect(function()
+    State.IncludeDummies = not State.IncludeDummies
+    refreshGuiVisuals()
+end)
+
+btnFovMinus.MouseButton1Click:Connect(function()
+    State.FovRadiusPx = math.clamp(State.FovRadiusPx - State.FovStepPx, State.FovMinPx, State.FovMaxPx)
+    refreshGuiVisuals()
+end)
+
+btnFovPlus.MouseButton1Click:Connect(function()
+    State.FovRadiusPx = math.clamp(State.FovRadiusPx + State.FovStepPx, State.FovMinPx, State.FovMaxPx)
+    refreshGuiVisuals()
+end)
+
+btnAsMinus.MouseButton1Click:Connect(function()
+    State.AimAssist = math.clamp(State.AimAssist - State.AssistStep, State.AssistMin, State.AssistMax)
+    refreshGuiVisuals()
+end)
+
+btnAsPlus.MouseButton1Click:Connect(function()
+    State.AimAssist = math.clamp(State.AimAssist + State.AssistStep, State.AssistMin, State.AssistMax)
+    refreshGuiVisuals()
+end)
+
+-- Smooth drag + tap toggle for PUFF bubble
+local bubbleDragging = false
+local bubbleMoved = false
+local bubbleDragStart = Vector2.zero
+local bubbleStartPos = UDim2.fromOffset(18, 22)
+
+bubbleBtn.InputBegan:Connect(function(input: InputObject)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        bubbleDragging = true
+        bubbleMoved = false
+        bubbleDragStart = Vector2.new(input.Position.X, input.Position.Y)
+        bubbleStartPos = bubbleBtn.Position
     end
-    return (pt - State.BubblePos).Magnitude <= (State.BubbleRadiusPx + 10.0)
-end
+end)
+
+bubbleBtn.InputChanged:Connect(function(input: InputObject)
+    if bubbleDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        local cur = Vector2.new(input.Position.X, input.Position.Y)
+        local delta = cur - bubbleDragStart
+        if delta.Magnitude >= 5.0 then
+            bubbleMoved = true
+        end
+        if bubbleMoved then
+            bubbleBtn.Position = UDim2.fromOffset(bubbleStartPos.X.Offset + delta.X, bubbleStartPos.Y.Offset + delta.Y)
+        end
+    end
+end)
+
+bubbleBtn.InputEnded:Connect(function(input: InputObject)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        if bubbleDragging and not bubbleMoved then
+            setMenuOpen(not State.MenuOpen)
+        end
+        bubbleDragging = false
+        bubbleMoved = false
+    end
+end)
+
+-- Drag panel by header
+local panelDragging = false
+local panelDragStart = Vector2.zero
+local panelStartPos = panelFrame.Position
+
+headerFrame.InputBegan:Connect(function(input: InputObject)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        panelDragging = true
+        panelDragStart = Vector2.new(input.Position.X, input.Position.Y)
+        panelStartPos = panelFrame.Position
+    end
+end)
+
+headerFrame.InputChanged:Connect(function(input: InputObject)
+    if panelDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        local cur = Vector2.new(input.Position.X, input.Position.Y)
+        local delta = cur - panelDragStart
+        panelFrame.Position = UDim2.fromOffset(panelStartPos.X.Offset + delta.X, panelStartPos.Y.Offset + delta.Y)
+    end
+end)
+
+headerFrame.InputEnded:Connect(function(input: InputObject)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        panelDragging = false
+    end
+end)
+
+refreshGuiVisuals()
 
 local function isEnemyPlayer(other: Player): boolean
     if localPlayer == nil or other == localPlayer then
@@ -967,6 +927,7 @@ local function renderSkeleton(char: Model, camera: Camera, bones: { any }, visib
     end
 end
 
+-- Close-range safe, strong 0-100 aim assist
 local function applyAimAssist(camera: Camera, targetWorldPos: Vector3)
     local assistPct = math.clamp(State.AimAssist, State.AssistMin, State.AssistMax)
     if assistPct <= 0.0 then
@@ -975,98 +936,29 @@ local function applyAimAssist(camera: Camera, targetWorldPos: Vector3)
 
     local camPos = camera.CFrame.Position
     local toTarget = targetWorldPos - camPos
-    if toTarget.Magnitude < 1e-4 then
+    local dist = toTarget.Magnitude
+
+    -- Prevent close-range angle whip/flip when right on top of target
+    if dist < 2.5 then
         return
     end
 
-    local desiredCFrame = CFrame.lookAt(camPos, targetWorldPos)
-    local alpha = math.clamp(assistPct / 100.0, 0.0, 1.0)
-    if alpha >= 0.99 then
-        camera.CFrame = desiredCFrame
+    local lookGoal = CFrame.lookAt(camPos, targetWorldPos)
+    -- Strong pull scaled by 0..100 assist, damped slightly when < 9 studs so close combat stays steady
+    local closeRangeScale = if dist < 9.0 then math.clamp(dist / 9.0, 0.35, 1.0) else 1.0
+    local baseAlpha = math.clamp((assistPct / 100.0) * 1.15, 0.0, 1.0)
+    local alpha = math.clamp(baseAlpha * closeRangeScale, 0.0, 1.0)
+
+    if assistPct >= 95.0 and dist >= 9.0 then
+        camera.CFrame = lookGoal
     else
-        camera.CFrame = camera.CFrame:Lerp(desiredCFrame, alpha)
+        camera.CFrame = camera.CFrame:Lerp(lookGoal, alpha)
     end
 end
 
-local function getInputPoint(input: InputObject): Vector2
-    if input.UserInputType == Enum.UserInputType.Touch then
-        return Vector2.new(input.Position.X, input.Position.Y)
-    end
-    return UserInputService:GetMouseLocation()
-end
-
-local function onPointerDown(pos: Vector2)
-    -- Check panel buttons/close first so buttons always respond cleanly.
-    if handlePanelClick(pos) then
-        return
-    end
-
-    -- Next check PUFF bubble for tap-toggle or drag.
-    if isPointInBubble(pos) then
-        State.BubblePressing = true
-        State.BubbleDragging = false
-        State.BubblePressPos = pos
-        return
-    end
-
-    -- Finally allow dragging the panel by its top header.
-    if State.MenuOpen then
-        local x, y, w = State.PanelPos.X, State.PanelPos.Y, State.PanelSize.X
-        if pos.X >= x and pos.X <= x + w and pos.Y >= y and pos.Y <= y + 46 then
-            State.PanelDragging = true
-            State.PanelDragOffset = Vector2.new(pos.X - x, pos.Y - y)
-        end
-    end
-end
-
-local function onPointerMove(pos: Vector2)
-    if State.BubblePressing then
-        if not State.BubbleDragging and (pos - State.BubblePressPos).Magnitude >= State.DragThresholdPx then
-            State.BubbleDragging = true
-        end
-        if State.BubbleDragging then
-            State.BubblePos = pos
-            updateBubbleLogo(lastAimActive)
-        end
-    end
-
-    if State.PanelDragging then
-        State.PanelPos = Vector2.new(pos.X - State.PanelDragOffset.X, pos.Y - State.PanelDragOffset.Y)
-        updateUiPanel(lastTargetName, lastTargetCount, lastAimActive)
-    end
-end
-
-local function onPointerUp()
-    if State.BubblePressing and not State.BubbleDragging then
-        State.MenuOpen = not State.MenuOpen
-        updateUiPanel(lastTargetName, lastTargetCount, lastAimActive)
-    end
-    State.BubblePressing = false
-    State.BubbleDragging = false
-    State.PanelDragging = false
-end
-
-local inputBeganConn = UserInputService.InputBegan:Connect(function(input: InputObject, _gameProcessed: boolean)
-    if input.KeyCode == State.MenuToggleKey then
-        State.MenuOpen = not State.MenuOpen
-        updateUiPanel(lastTargetName, lastTargetCount, lastAimActive)
-        return
-    end
-
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        onPointerDown(getInputPoint(input))
-    end
-end)
-
-local inputChangedConn = UserInputService.InputChanged:Connect(function(input: InputObject)
-    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-        onPointerMove(getInputPoint(input))
-    end
-end)
-
-local inputEndedConn = UserInputService.InputEnded:Connect(function(input: InputObject)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        onPointerUp()
+local keyConn = UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
+    if not gameProcessed and input.KeyCode == State.MenuToggleKey then
+        setMenuOpen(not State.MenuOpen)
     end
 end)
 
@@ -1075,26 +967,17 @@ envTable.PuffHubUnload = function()
     pcall(function()
         RunService:UnbindFromRenderStep(RENDER_BIND_NAME)
     end)
-    if inputBeganConn.Connected then
-        inputBeganConn:Disconnect()
-    end
-    if inputChangedConn.Connected then
-        inputChangedConn:Disconnect()
-    end
-    if inputEndedConn.Connected then
-        inputEndedConn:Disconnect()
+    if keyConn.Connected then
+        keyConn:Disconnect()
     end
     for k, v in pairs(visuals) do
         destroyEspVisual(v)
         visuals[k] = nil
     end
-    for _, obj in pairs(Ui) do
-        if typeof(obj) == "table" then
-            safeRemoveButton(obj)
-        else
-            safeRemove(obj)
-        end
-    end
+    safeRemove(fovRing)
+    pcall(function()
+        screenGui:Destroy()
+    end)
 end
 
 pcall(function()
@@ -1102,13 +985,13 @@ pcall(function()
 end)
 
 RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value + 1, function()
-    local m = UserInputService:GetMouseLocation()
-    onPointerMove(m)
-
     local camera = Workspace.CurrentCamera
     if camera == nil or localPlayer == nil then
-        safeSet(Ui.FovRing, "Visible", false)
-        updateUiPanel("None", 0, false)
+        safeSet(fovRing, "Visible", false)
+        lastTargetName = "None"
+        lastTargetCount = 0
+        lastAimActive = false
+        refreshGuiVisuals()
         return
     end
 
@@ -1122,10 +1005,10 @@ RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value +
     local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
 
     local showFov = State.AimbotEnabled and State.FovCircleEnabled
-    safeSet(Ui.FovRing, "Visible", showFov)
+    safeSet(fovRing, "Visible", showFov)
     if showFov then
-        safeSet(Ui.FovRing, "Position", center)
-        safeSet(Ui.FovRing, "Radius", State.FovRadiusPx)
+        safeSet(fovRing, "Position", center)
+        safeSet(fovRing, "Radius", State.FovRadiusPx)
     end
 
     local localChar = localPlayer.Character
@@ -1232,5 +1115,5 @@ RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value +
     lastTargetName = bestAimName
     lastTargetCount = targetCount
     lastAimActive = locking
-    updateUiPanel(bestAimName, targetCount, locking)
+    refreshGuiVisuals()
 end)
