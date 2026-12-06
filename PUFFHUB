@@ -1,1 +1,1087 @@
+--!nolint
+-- PUFF RIVALS ULTRA — single-file build
+-- Load: loadstring(game:HttpGet("https://raw.githubusercontent.com/USER/REPO/main/puff_rivals_ultra.lua"))()
+-- Target: Delta / Synapse-style executor on Roblox client.
+-- Persistence: writefile/readfile -> PuffRivalsUltra/config.json
 
+local Players        = game:GetService("Players")
+local RunService     = game:GetService("RunService")
+local UIS            = game:GetService("UserInputService")
+local TweenService   = game:GetService("TweenService")
+local HttpService    = game:GetService("HttpService")
+local Workspace      = game:GetService("Workspace")
+
+local LP  = Players.LocalPlayer
+local CAM = Workspace.CurrentCamera
+local PG  = LP:WaitForChild("PlayerGui")
+
+-- ── File IO ────────────────────────────────────────────────────────────────
+local FILE_OK = type(writefile) == "function"
+    and type(readfile) == "function"
+    and type(isfile)   == "function"
+local FOLDER      = "PuffRivalsUltra"
+local CONFIG_PATH = FOLDER .. "/config.json"
+
+if FILE_OK and type(makefolder) == "function"
+   and type(isfolder) == "function" and not isfolder(FOLDER) then
+    pcall(makefolder, FOLDER)
+end
+
+-- ── Theme ──────────────────────────────────────────────────────────────────
+local C = {
+    bg=Color3.fromRGB(0,0,0),         panel=Color3.fromRGB(10,14,28),
+    panelAlt=Color3.fromRGB(14,20,38),panelHi=Color3.fromRGB(20,28,52),
+    stroke=Color3.fromRGB(40,52,88),  strokeHi=Color3.fromRGB(70,90,160),
+    text=Color3.fromRGB(232,238,255), textDim=Color3.fromRGB(150,165,200),
+    textMute=Color3.fromRGB(90,100,130),
+    purple=Color3.fromRGB(168,85,247),purpleDim=Color3.fromRGB(110,45,180),
+    blue=Color3.fromRGB(59,130,246),  cyan=Color3.fromRGB(34,211,238),
+    success=Color3.fromRGB(34,197,94),warn=Color3.fromRGB(245,158,11),
+    error=Color3.fromRGB(239,68,68),
+}
+local FONT  = Enum.Font.GothamMedium
+local FONTB = Enum.Font.GothamBold
+
+local RARITY = {
+    Common=Color3.fromRGB(150,165,200), Uncommon=Color3.fromRGB(34,197,94),
+    Rare=Color3.fromRGB(59,130,246),    Epic=Color3.fromRGB(168,85,247),
+    Legendary=Color3.fromRGB(245,158,11), Mythic=Color3.fromRGB(236,72,153),
+    Exclusive=Color3.fromRGB(34,211,238), Special=Color3.fromRGB(250,250,250),
+}
+
+-- ── Util ───────────────────────────────────────────────────────────────────
+local function new(cls, props, kids)
+    local i = Instance.new(cls)
+    if props then for k,v in next,props do i[k] = v end end
+    if kids  then for _,k in ipairs(kids) do k.Parent = i end end
+    return i
+end
+local function corner(r) local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0,r); return c end
+local function stroke(col, th, tr)
+    local s = Instance.new("UIStroke"); s.Color = col; s.Thickness = th
+    s.Transparency = tr or 0; s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border; return s
+end
+local function pad(n, extra)
+    local p = Instance.new("UIPadding")
+    p.PaddingTop=UDim.new(0,n); p.PaddingBottom=UDim.new(0,n)
+    p.PaddingLeft=UDim.new(0,n); p.PaddingRight=UDim.new(0,n)
+    if extra then for k,v in next,extra do p[k] = v end end
+    return p
+end
+local function grad(a,b,rot)
+    local g = Instance.new("UIGradient"); g.Color = ColorSequence.new(a,b); g.Rotation = rot or 90; return g
+end
+local function tween(o,p,t)
+    local tw = TweenService:Create(o, TweenInfo.new(t or 0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), p)
+    tw:Play(); return tw
+end
+local function deepCopy(t)
+    if type(t) ~= "table" then return t end
+    local o = {}; for k,v in next,t do o[k] = deepCopy(v) end; return o
+end
+local function merge(dst, src)
+    for k,v in next,src do
+        if type(v) == "table" and type(dst[k]) == "table" then merge(dst[k], v) else dst[k] = v end
+    end
+    return dst
+end
+
+-- ── Config ─────────────────────────────────────────────────────────────────
+local DEFAULT = {
+    version = 1, uiScale = 1.0, transparency = 0.05,
+    keybinds = { toggle="Insert", close="Delete", reset="F4" },
+    crosshair = { enabled=true, dot=true, dotSize=3, thickness=2, length=8, gap=4,
+                  outline=true, opacity=1, r=0, g=210, b=255 },
+    aim = { mode="flick", difficulty="medium", fov=90, sensitivity=1.0, duration=60,
+            stats = { sessions=0, totalHits=0, totalShots=0, bestReaction=0, bestAccuracy=0 } },
+    visual = { enabled=true, highlight=true, names=true, distance=true,
+               health=false, box=false, direction=true,
+               r=180, g=80, b=255, alpha=0.55, thickness=2 },
+    direction = { enabled=true, r=0, g=200, b=255, alpha=0.75, thickness=2,
+                  arrowSize=22, showDistance=true },
+    skins = { favorites={}, equipped={} },
+    perf  = { mode="balanced", visible=true },
+}
+
+local State = deepCopy(DEFAULT)
+
+local function save()
+    if not FILE_OK then return end
+    local ok, js = pcall(function() return HttpService:JSONEncode(State) end)
+    if ok then pcall(writefile, CONFIG_PATH, js) end
+end
+local function load()
+    if not FILE_OK or not isfile(CONFIG_PATH) then return end
+    local ok, raw = pcall(readfile, CONFIG_PATH)
+    if not ok or type(raw) ~= "string" or #raw == 0 then return end
+    local ok2, dec = pcall(function() return HttpService:JSONDecode(raw) end)
+    if ok2 and type(dec) == "table" then
+        local m = deepCopy(DEFAULT); merge(m, dec); State = m
+    end
+end
+load()
+
+local savePending, saveQueued = false, false
+local function scheduleSave()
+    if savePending then saveQueued = true; return end
+    savePending = true
+    task.delay(1.0, function()
+        savePending = false
+        if saveQueued then saveQueued = false; return scheduleSave() end
+        save()
+    end)
+end
+
+-- ── Notifications ──────────────────────────────────────────────────────────
+local notifGui = new("ScreenGui", {
+    Name="PuffUltraNotifs", ResetOnSpawn=false, IgnoreGuiInset=true,
+    ZIndexBehavior=Enum.ZIndexBehavior.Sibling, DisplayOrder=200,
+})
+notifGui.Parent = PG
+local notifStack = new("Frame", {
+    AnchorPoint=Vector2.new(1,0), Position=UDim2.new(1,-16,0,16),
+    Size=UDim2.new(0,320,1,-32), BackgroundTransparency=1,
+})
+notifStack.Parent = notifGui
+new("UIListLayout", {
+    Padding=UDim.new(0,8), SortOrder=Enum.SortOrder.LayoutOrder,
+    HorizontalAlignment=Enum.HorizontalAlignment.Right,
+}).Parent = notifStack
+
+local notifOrder = 0
+local NCOLORS = { success=C.success, warning=C.warn, error=C.error, info=C.blue,
+                  config=C.purple, system=C.cyan }
+local function notify(kind, title, body, dur)
+    notifOrder += 1
+    local accent = NCOLORS[kind] or C.blue
+    local card = new("Frame", {
+        Size=UDim2.new(1,0,0,0), AutomaticSize=Enum.AutomaticSize.Y,
+        BackgroundColor3=C.panel, BackgroundTransparency=0.05,
+        BorderSizePixel=0, LayoutOrder=notifOrder, ClipsDescendants=true,
+    })
+    card.Parent = notifStack
+    corner(10).Parent = card
+    stroke(accent, 1, 0.3).Parent = card
+    local bar = new("Frame", { Size=UDim2.new(0,4,1,0),
+                               BackgroundColor3=accent, BorderSizePixel=0 })
+    corner(2).Parent = bar; bar.Parent = card
+    local box = new("Frame", {
+        BackgroundTransparency=1, Position=UDim2.new(0,12,0,10),
+        Size=UDim2.new(1,-24,0,0), AutomaticSize=Enum.AutomaticSize.Y,
+    })
+    box.Parent = card
+    new("TextLabel", {
+        BackgroundTransparency=1, Size=UDim2.new(1,0,0,18),
+        Font=FONTB, TextSize=14, TextColor3=accent,
+        TextXAlignment=Enum.TextXAlignment.Left, Text=title,
+    }).Parent = box
+    new("TextLabel", {
+        BackgroundTransparency=1, Position=UDim2.new(0,0,0,22),
+        Size=UDim2.new(1,0,0,0), AutomaticSize=Enum.AutomaticSize.Y,
+        Font=FONT, TextSize=13, TextWrapped=true,
+        TextColor3=C.textDim, TextXAlignment=Enum.TextXAlignment.Left, Text=body,
+    }).Parent = box
+    task.delay(dur or 4.5, function()
+        if not card.Parent then return end
+        tween(card, { BackgroundTransparency=1 }, 0.3).Completed:Wait()
+        card:Destroy()
+    end)
+end
+
+-- ── Crosshair overlay ──────────────────────────────────────────────────────
+local chGui = new("ScreenGui", { Name="PuffCrosshair", ResetOnSpawn=false,
+                                 IgnoreGuiInset=true, DisplayOrder=5 })
+chGui.Parent = PG
+local chFrame = new("Frame", {
+    AnchorPoint=Vector2.new(0.5,0.5), Position=UDim2.new(0.5,0,0.5,0),
+    Size=UDim2.fromOffset(80,80), BackgroundTransparency=1,
+})
+chFrame.Parent = chGui
+local chDot   = new("Frame", { AnchorPoint=Vector2.new(0.5,0.5),
+                               Position=UDim2.new(0.5,0,0.5,0),
+                               BorderSizePixel=0 })
+chDot.Parent = chFrame
+local chLines = {}
+for i=1,4 do
+    local ln = new("Frame", { AnchorPoint=Vector2.new(0.5,0.5), BorderSizePixel=0 })
+    ln.Parent = chFrame
+    chLines[i] = ln
+end
+local function rebuildCrosshair()
+    local cs = State.crosshair
+    chFrame.Visible = cs.enabled
+    local col = Color3.fromRGB(cs.r, cs.g, cs.b)
+    local tr  = 1 - cs.opacity
+    chDot.Visible = cs.dot
+    chDot.Size = UDim2.fromOffset(cs.dotSize, cs.dotSize)
+    chDot.BackgroundColor3 = col
+    chDot.BackgroundTransparency = tr
+    local t,l,g = cs.thickness, cs.length, cs.gap
+    local function style(ln, size, pos)
+        ln.Size = size; ln.Position = pos
+        ln.BackgroundColor3 = col; ln.BackgroundTransparency = tr
+    end
+    style(chLines[1], UDim2.new(0,t,0,l), UDim2.new(0.5,0,0.5,-(g+l/2)))
+    style(chLines[2], UDim2.new(0,t,0,l), UDim2.new(0.5,0,0.5, (g+l/2)))
+    style(chLines[3], UDim2.new(0,l,0,t), UDim2.new(0.5,-(g+l/2),0.5,0))
+    style(chLines[4], UDim2.new(0,l,0,t), UDim2.new(0.5, (g+l/2),0.5,0))
+    for _, ln in ipairs(chLines) do
+        local s = ln:FindFirstChildOfClass("UIStroke")
+        if cs.outline then
+            if not s then s = Instance.new("UIStroke"); s.Parent = ln end
+            s.Color = Color3.new(0,0,0); s.Thickness = 1; s.Transparency = 0.3
+        elseif s then s:Destroy() end
+    end
+    local s = chDot:FindFirstChildOfClass("UIStroke")
+    if cs.outline then
+        if not s then s = Instance.new("UIStroke"); s.Parent = chDot end
+        s.Color = Color3.new(0,0,0); s.Thickness = 1; s.Transparency = 0.3
+    elseif s then s:Destroy() end
+end
+rebuildCrosshair()
+
+-- ── Aim Trainer ────────────────────────────────────────────────────────────
+local trainingFolder = Workspace:FindFirstChild("PuffRivalsTraining")
+if not trainingFolder then
+    trainingFolder = new("Folder", { Name="PuffRivalsTraining" })
+    trainingFolder.Parent = Workspace
+end
+local activeTargets = {}
+local session = {
+    active=false, hits=0, shots=0, startTime=0, duration=60,
+    reactions={}, mode="flick", difficulty="medium",
+}
+
+local function raycastScreen(x, y)
+    local rp = CAM:ViewportPointToRay(x, y)
+    return Workspace:Raycast(rp.Origin, rp.Direction * 2000)
+end
+
+local function spawnTarget()
+    if not LP.Character then return end
+    local size = 2
+    if session.difficulty == "easy"   then size = 3.0
+    elseif session.difficulty == "hard"   then size = 1.3
+    elseif session.difficulty == "insane" then size = 0.9 end
+
+    local dist = math.random(15, 35)
+    local rightOffset = math.random(-20, 20)
+    local upOffset    = math.random(-15, 25)
+    local pos = CAM.CFrame.Position
+              + CAM.CFrame.LookVector  * dist
+              + CAM.CFrame.RightVector * rightOffset
+              + Vector3.new(0, upOffset, 0)
+
+    local part = new("Part", {
+        Size=Vector3.new(size,size,size), Position=pos,
+        Anchored=true, CanCollide=false, CanQuery=true, CanTouch=false,
+        Material=Enum.Material.Neon, Color=C.purple, Shape=Enum.PartType.Ball,
+        Name="PuffTarget",
+    })
+    part.Parent = trainingFolder
+    table.insert(activeTargets, { part=part, spawnTime=tick(), size=size })
+end
+
+local function clearTargets()
+    for _, t in ipairs(activeTargets) do
+        if t.part and t.part.Parent then t.part:Destroy() end
+    end
+    activeTargets = {}
+end
+
+local function startSession(mode, duration)
+    clearTargets()
+    session.active=true; session.hits=0; session.shots=0
+    session.startTime=tick(); session.duration=duration
+    session.reactions={}; session.mode=mode
+    for _=1,3 do spawnTarget() end
+end
+
+local function stopSession()
+    session.active = false
+    clearTargets()
+    local acc = session.shots > 0 and (session.hits / session.shots * 100) or 0
+    local st = State.aim.stats
+    st.sessions = (st.sessions or 0) + 1
+    st.totalHits = (st.totalHits or 0) + session.hits
+    st.totalShots = (st.totalShots or 0) + session.shots
+    if acc > (st.bestAccuracy or 0) then st.bestAccuracy = acc end
+    scheduleSave()
+    notify("success", "Session Complete",
+        string.format("Accuracy %.1f%% | Hits %d/%d", acc, session.hits, session.shots))
+end
+
+UIS.InputBegan:Connect(function(input, gp)
+    if gp or not session.active then return end
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        local mp = UIS:GetMouseLocation()
+        session.shots += 1
+        local hit = raycastScreen(mp.X, mp.Y)
+        if hit and hit.Instance and hit.Instance.Name == "PuffTarget" then
+            for i, t in ipairs(activeTargets) do
+                if t.part == hit.Instance then
+                    table.insert(session.reactions, tick() - t.spawnTime)
+                    session.hits += 1
+                    t.part:Destroy()
+                    table.remove(activeTargets, i)
+                    spawnTarget()
+                    break
+                end
+            end
+        end
+    end
+end)
+
+RunService.Heartbeat:Connect(function()
+    if session.active and tick() - session.startTime >= session.duration then
+        stopSession()
+    end
+end)
+
+-- ── Visual Lab + Direction ────────────────────────────────────────────────
+local visGui = new("ScreenGui", { Name="PuffVisuals", ResetOnSpawn=false,
+                                  IgnoreGuiInset=true, DisplayOrder=3 })
+visGui.Parent = PG
+
+local function project(pos3)
+    local sp, onScreen = CAM:WorldToViewportPoint(pos3)
+    if sp.Z <= 0 then return nil end
+    return Vector2.new(sp.X, sp.Y), onScreen
+end
+
+RunService.RenderStepped:Connect(function()
+    for _, c in ipairs(visGui:GetChildren()) do
+        if c:IsA("GuiObject") then c:Destroy() end
+    end
+    if not State.visual.enabled then return end
+
+    local center = Vector2.new(CAM.ViewportSize.X/2, CAM.ViewportSize.Y/2)
+    local vc = Color3.fromRGB(State.visual.r, State.visual.g, State.visual.b)
+    local dc = Color3.fromRGB(State.direction.r, State.direction.g, State.direction.b)
+
+    for _, t in ipairs(activeTargets) do
+        if t.part and t.part.Parent then
+            local s2d, onScreen = project(t.part.Position)
+            local dist = (CAM.CFrame.Position - t.part.Position).Magnitude
+            if s2d and onScreen then
+                if State.visual.box then
+                    local box = new("Frame", {
+                        AnchorPoint=Vector2.new(0.5,0.5),
+                        Position=UDim2.fromOffset(s2d.X, s2d.Y),
+                        Size=UDim2.fromOffset(60,60),
+                        BackgroundTransparency=1, BorderSizePixel=0,
+                    })
+                    box.Parent = visGui
+                    stroke(vc, State.visual.thickness, 1 - State.visual.alpha).Parent = box
+                end
+                if State.visual.names then
+                    new("TextLabel", {
+                        AnchorPoint=Vector2.new(0.5,1),
+                        Position=UDim2.fromOffset(s2d.X, s2d.Y - 40),
+                        Size=UDim2.fromOffset(80,14),
+                        BackgroundTransparency=1, Text="TARGET",
+                        Font=FONTB, TextSize=12, TextColor3=vc,
+                        TextStrokeTransparency=0.4,
+                    }).Parent = visGui
+                end
+                if State.visual.distance then
+                    new("TextLabel", {
+                        AnchorPoint=Vector2.new(0.5,0),
+                        Position=UDim2.fromOffset(s2d.X, s2d.Y + 40),
+                        Size=UDim2.fromOffset(80,14),
+                        BackgroundTransparency=1,
+                        Text=string.format("%d studs", math.floor(dist)),
+                        Font=FONT, TextSize=11, TextColor3=C.textDim,
+                        TextStrokeTransparency=0.4,
+                    }).Parent = visGui
+                end
+            elseif State.direction.enabled then
+                local dir3 = (t.part.Position - CAM.CFrame.Position).Unit
+                local rx  = dir3:Dot(CAM.CFrame.RightVector)
+                local ry  = dir3:Dot(CAM.CFrame.UpVector)
+                local ang = math.atan2(ry, rx)
+                local rad = math.min(CAM.ViewportSize.X, CAM.ViewportSize.Y) * 0.4
+                local ax  = center.X + math.cos(ang) * rad
+                local ay  = center.Y - math.sin(ang) * rad
+
+                local arrow = new("Frame", {
+                    AnchorPoint=Vector2.new(0.5,0.5),
+                    Position=UDim2.fromOffset(ax, ay),
+                    Size=UDim2.fromOffset(State.direction.arrowSize, State.direction.arrowSize),
+                    BackgroundTransparency=1,
+                })
+                arrow.Parent = visGui
+                stroke(dc, State.direction.thickness, 1 - State.direction.alpha).Parent = arrow
+                local tri = new("Frame", {
+                    AnchorPoint=Vector2.new(0.5,0.5),
+                    Position=UDim2.new(0.5,0,0.5,0),
+                    Size=UDim2.fromOffset(4,12),
+                    BackgroundColor3=dc, BorderSizePixel=0,
+                    Rotation=-math.deg(ang) - 90,
+                })
+                corner(2).Parent = tri
+                tri.Parent = arrow
+                if State.direction.showDistance then
+                    new("TextLabel", {
+                        AnchorPoint=Vector2.new(0.5,0),
+                        Position=UDim2.fromOffset(ax, ay + State.direction.arrowSize),
+                        Size=UDim2.fromOffset(60,12),
+                        BackgroundTransparency=1,
+                        Text=tostring(math.floor(dist)),
+                        Font=FONT, TextSize=10, TextColor3=dc,
+                        TextStrokeTransparency=0.5,
+                    }).Parent = visGui
+                end
+            end
+        end
+    end
+end)
+
+-- ── Skin Catalog ──────────────────────────────────────────────────────────
+local SKIN_NAMES = {
+    "Nebula","Phantom","Chrono","Vortex","Prism","Cipher","Apex","Onyx","Sable","Quasar",
+    "Hyperion","Nova","Eclipse","Zephyr","Arcane","Cobalt","Revenant","Frost","Ember","Void",
+    "Radiant","Obsidian","Spectral","Quantum","Seraph","Titan","Wraith","Vanguard","Zenith","Aether",
+    "Cinder","Dusk","Eon","Flux","Glacier","Halo","Ion","Jinx","Karma","Lumen",
+    "Mirage","Nexus","Oracle","Pulse","Quill","Rune","Sigma","Tessera","Umbra","Vertex",
+    "Wildcard","Xenon","Yonder","Zephyr","Aberrant","Beacon","Cipher","Drift","Echo","Finale",
+}
+local function pickRarity(i)
+    local r = (i * 7 + 13) % 100
+    if     r < 30 then return "Common"
+    elseif r < 50 then return "Uncommon"
+    elseif r < 68 then return "Rare"
+    elseif r < 80 then return "Epic"
+    elseif r < 89 then return "Legendary"
+    elseif r < 95 then return "Mythic"
+    elseif r < 98 then return "Exclusive"
+    else               return "Special" end
+end
+local CATALOG = {}
+for i, nm in ipairs(SKIN_NAMES) do
+    local r = pickRarity(i)
+    CATALOG[i] = { id=i, name=nm, rarity=r, color=RARITY[r] }
+end
+
+-- ── Main UI ───────────────────────────────────────────────────────────────
+local ui = new("ScreenGui", {
+    Name="PuffRivalsUltra", ResetOnSpawn=false, IgnoreGuiInset=true,
+    ZIndexBehavior=Enum.ZIndexBehavior.Sibling, DisplayOrder=50,
+})
+ui.Parent = PG
+
+local isMobile = UIS.TouchEnabled and not UIS.MouseEnabled
+
+local backdrop = new("Frame", {
+    Size=UDim2.new(1,0,1,0), BackgroundColor3=Color3.new(0,0,0),
+    BackgroundTransparency=0.55, BorderSizePixel=0, Visible=false,
+})
+backdrop.Parent = ui
+
+local WIN_W, WIN_H = 920, 580
+if isMobile then WIN_W, WIN_H = 360, 500 end
+
+local window = new("Frame", {
+    AnchorPoint=Vector2.new(0.5,0.5), Position=UDim2.new(0.5,0,0.5,0),
+    Size=UDim2.fromOffset(WIN_W, WIN_H),
+    BackgroundColor3=C.panel, BorderSizePixel=0,
+    ClipsDescendants=true, Visible=false,
+})
+window.Parent = ui
+corner(14).Parent = window
+stroke(C.strokeHi, 1, 0.5).Parent = window
+grad(C.panel, C.panelAlt, 90).Parent = window
+
+local titlebar = new("Frame", {
+    Size=UDim2.new(1,0,0,44), BackgroundColor3=C.panelAlt, BorderSizePixel=0,
+})
+titlebar.Parent = window
+corner(14).Parent = titlebar
+
+new("TextLabel", {
+    BackgroundTransparency=1, Position=UDim2.new(0,16,0,0),
+    Size=UDim2.new(0.6,0,1,0), Font=FONTB, TextSize=16,
+    TextColor3=C.text, TextXAlignment=Enum.TextXAlignment.Left,
+    Text="PUFF RIVALS ULTRA",
+}).Parent = titlebar
+new("TextLabel", {
+    BackgroundTransparency=1, Position=UDim2.new(0,190,0,0),
+    Size=UDim2.new(0,200,1,0), Font=FONT, TextSize=11,
+    TextColor3=C.textMute, TextXAlignment=Enum.TextXAlignment.Left,
+    Text="by PUFF | ULTRA EXTREME",
+}).Parent = titlebar
+
+local function smallBtn(parent, txt, x, col)
+    local b = new("TextButton", {
+        AnchorPoint=Vector2.new(1,0), Position=UDim2.new(1,x,0,10),
+        Size=UDim2.fromOffset(24,24), BackgroundColor3=C.panelHi,
+        Text=txt, Font=FONTB, TextSize=14,
+        TextColor3=col or C.text, AutoButtonColor=false, BorderSizePixel=0,
+    })
+    corner(6).Parent = b; b.Parent = parent; return b
+end
+local closeBtn = smallBtn(titlebar, "×", -10, C.error)
+local minBtn   = smallBtn(titlebar, "−", -42, C.textDim)
+
+local SIDEBAR_W = isMobile and 64 or 180
+local sidebar = new("Frame", {
+    Position=UDim2.new(0,0,0,44),
+    Size=UDim2.fromOffset(SIDEBAR_W, WIN_H - 44),
+    BackgroundColor3=C.panelAlt, BorderSizePixel=0,
+})
+sidebar.Parent = window
+new("UIListLayout", { Padding=UDim.new(0,4), SortOrder=Enum.SortOrder.LayoutOrder }).Parent = sidebar
+pad(8).Parent = sidebar
+
+local content = new("Frame", {
+    Position=UDim2.new(0, SIDEBAR_W + 16, 0, 44 + 16),
+    Size=UDim2.new(1, -(SIDEBAR_W + 32), 1, -(44 + 32)),
+    BackgroundTransparency=1,
+})
+content.Parent = window
+
+local pages, tabButtons, currentTab = {}, {}, nil
+
+local function buildPage(name, fn)
+    local page = new("Frame", { Size=UDim2.new(1,0,1,0),
+                                BackgroundTransparency=1, Visible=false })
+    page.Parent = content
+    pages[name] = page
+    fn(page)
+end
+
+local function selectTab(name)
+    for n, p in next,pages do p.Visible = (n == name) end
+    for n, b in next,tabButtons do
+        b.BackgroundColor3 = (n == name) and C.purpleDim or C.panelHi
+    end
+    currentTab = name
+end
+
+local TABS = {
+    {name="Dashboard",  icon="◆"}, {name="Aim Lab",   icon="◎"},
+    {name="Visual",     icon="◉"}, {name="Direction", icon="➤"},
+    {name="Crosshair",  icon="✛"}, {name="Skins",     icon="★"},
+    {name="Movement",   icon="↯"}, {name="Settings",  icon="⚙"},
+    {name="Keybinds",   icon="⌨"}, {name="Performance",icon="▣"},
+}
+for i, t in ipairs(TABS) do
+    local btn = new("TextButton", {
+        Size=UDim2.new(1,0,0, isMobile and 44 or 40),
+        BackgroundColor3=C.panelHi,
+        Text=isMobile and t.icon or (t.icon .. "  " .. t.name),
+        Font=FONT, TextSize=isMobile and 18 or 13,
+        TextColor3=C.text, AutoButtonColor=false,
+        TextXAlignment=isMobile and Enum.TextXAlignment.Center or Enum.TextXAlignment.Left,
+        LayoutOrder=i,
+    })
+    corner(8).Parent = btn
+    local p = Instance.new("UIPadding"); p.PaddingLeft = UDim.new(0,12); p.Parent = btn
+    btn.Parent = sidebar
+    btn.MouseButton1Click:Connect(function() selectTab(t.name) end)
+    tabButtons[t.name] = btn
+end
+
+-- page building blocks
+local function section(parent, title)
+    local card = new("Frame", {
+        Size=UDim2.new(1,0,0,0), AutomaticSize=Enum.AutomaticSize.Y,
+        BackgroundColor3=C.panelAlt, BorderSizePixel=0,
+    })
+    corner(10).Parent = card
+    stroke(C.stroke, 1, 0.5).Parent = card
+    pad(14).Parent = card
+    new("UIListLayout", { Padding=UDim.new(0,10), SortOrder=Enum.SortOrder.LayoutOrder }).Parent = card
+    new("TextLabel", {
+        BackgroundTransparency=1, Size=UDim2.new(1,0,0,20),
+        Font=FONTB, TextSize=13, TextColor3=C.purple,
+        TextXAlignment=Enum.TextXAlignment.Left, Text=title, LayoutOrder=-1,
+    }).Parent = card
+    local container = new("Frame", {
+        BackgroundTransparency=1, Size=UDim2.new(1,0,0,0),
+        AutomaticSize=Enum.AutomaticSize.Y, LayoutOrder=99,
+    })
+    new("UIListLayout", { Padding=UDim.new(0,8) }).Parent = container
+    container.Parent = card
+    card.Parent = parent
+    return card, container
+end
+
+local function scrollPage(page)
+    local sc = new("ScrollingFrame", {
+        Size=UDim2.new(1,0,1,0), BackgroundTransparency=1, BorderSizePixel=0,
+        ScrollBarThickness=4, AutomaticCanvasSize=Enum.AutomaticSize.Y,
+    })
+    sc.Parent = page
+    new("UIListLayout", { Padding=UDim.new(0,12) }).Parent = sc
+    new("UIPadding", { PaddingRight=UDim.new(0,8) }).Parent = sc
+    return sc
+end
+
+local function row(parent, label, get, set, min, max, unit)
+    local f = new("Frame", { Size=UDim2.new(1,0,0,32), BackgroundTransparency=1 })
+    f.Parent = parent
+    new("TextLabel", {
+        BackgroundTransparency=1, Size=UDim2.new(0.5,0,1,0),
+        Font=FONT, TextSize=12, TextColor3=C.textDim,
+        TextXAlignment=Enum.TextXAlignment.Left, Text=label,
+    }).Parent = f
+    local slider = new("Frame", {
+        Position=UDim2.new(0.5,0,0.5,0), AnchorPoint=Vector2.new(0,0.5),
+        Size=UDim2.new(0.32,0,0,6),
+        BackgroundColor3=C.panelHi, BorderSizePixel=0,
+    })
+    corner(3).Parent = slider
+    slider.Parent = f
+    local fill = new("Frame", { Size=UDim2.new(0,0,1,0),
+                                BackgroundColor3=C.purple, BorderSizePixel=0 })
+    corner(3).Parent = fill; fill.Parent = slider
+    local knob = new("Frame", {
+        AnchorPoint=Vector2.new(0.5,0.5), Position=UDim2.new(0,0,0.5,0),
+        Size=UDim2.fromOffset(12,12), BackgroundColor3=C.text, BorderSizePixel=0,
+    })
+    corner(6).Parent = knob; knob.Parent = slider
+    local valLbl = new("TextLabel", {
+        BackgroundTransparency=1, Position=UDim2.new(0.82,0,0,0),
+        Size=UDim2.new(0.18,0,1,0),
+        Font=FONTB, TextSize=12, TextColor3=C.text,
+        TextXAlignment=Enum.TextXAlignment.Right,
+    })
+    valLbl.Parent = f
+
+    local function apply(v)
+        local pct = math.clamp((v - min) / (max - min), 0, 1)
+        fill.Size = UDim2.new(pct, 0, 1, 0)
+        knob.Position = UDim2.new(pct, 0, 0.5, 0)
+        valLbl.Text = string.format("%.2f%s", v, unit or "")
+    end
+    apply(get())
+
+    local dragging = false
+    slider.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+           or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+        end
+    end)
+    UIS.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+           or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end)
+    UIS.InputChanged:Connect(function(input)
+        if not dragging then return end
+        if input.UserInputType ~= Enum.UserInputType.MouseMovement
+           and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        local mx = input.Position.X
+        local ax = slider.AbsolutePosition.X
+        local aw = slider.AbsoluteSize.X
+        local pct = math.clamp((mx - ax) / math.max(aw,1), 0, 1)
+        local v = min + (max - min) * pct
+        set(v); apply(v); scheduleSave()
+    end)
+end
+
+local function toggleRow(parent, label, get, set)
+    local f = new("Frame", { Size=UDim2.new(1,0,0,32), BackgroundTransparency=1 })
+    f.Parent = parent
+    new("TextLabel", {
+        BackgroundTransparency=1, Size=UDim2.new(0.7,0,1,0),
+        Font=FONT, TextSize=12, TextColor3=C.textDim,
+        TextXAlignment=Enum.TextXAlignment.Left, Text=label,
+    }).Parent = f
+    local btn = new("TextButton", {
+        AnchorPoint=Vector2.new(1,0.5), Position=UDim2.new(1,0,0.5,0),
+        Size=UDim2.fromOffset(38,20),
+        BackgroundColor3=get() and C.purple or C.panelHi,
+        BorderSizePixel=0, Text="", AutoButtonColor=false,
+    })
+    corner(10).Parent = btn; btn.Parent = f
+    local knob = new("Frame", {
+        AnchorPoint=Vector2.new(1,0.5),
+        Position=get() and UDim2.new(1,-2,0.5,0) or UDim2.new(0,2,0.5,0),
+        Size=UDim2.fromOffset(16,16), BackgroundColor3=C.text, BorderSizePixel=0,
+    })
+    corner(8).Parent = knob; knob.Parent = btn
+    local on = get()
+    local function render()
+        btn.BackgroundColor3 = on and C.purple or C.panelHi
+        tween(knob, { Position = on and UDim2.new(1,-2,0.5,0) or UDim2.new(0,2,0.5,0) }, 0.12)
+    end
+    render()
+    btn.MouseButton1Click:Connect(function()
+        on = not on; set(on); render(); scheduleSave()
+    end)
+end
+
+local function buttonRow(parent, label, onClick)
+    local b = new("TextButton", {
+        Size=UDim2.new(1,0,0,34), BackgroundColor3=C.panelHi,
+        AutoButtonColor=false, Font=FONTB, TextSize=12,
+        TextColor3=C.text, Text=label, BorderSizePixel=0,
+    })
+    corner(8).Parent = b; b.Parent = parent
+    b.MouseEnter:Connect(function() tween(b, { BackgroundColor3=C.purpleDim }, 0.12) end)
+    b.MouseLeave:Connect(function() tween(b, { BackgroundColor3=C.panelHi }, 0.12) end)
+    b.MouseButton1Click:Connect(onClick)
+    return b
+end
+
+-- ── Pages ─────────────────────────────────────────────────────────────────
+buildPage("Dashboard", function(page)
+    local sc = scrollPage(page)
+    local _, c1 = section(sc, "Training Status")
+    local statusLbl = new("TextLabel", {
+        BackgroundTransparency=1, Size=UDim2.new(1,0,0,20),
+        Font=FONTB, TextSize=16, TextColor3=C.text,
+        TextXAlignment=Enum.TextXAlignment.Left, Text="Idle — Ready to train",
+    })
+    statusLbl.Parent = c1
+    RunService.Heartbeat:Connect(function()
+        if session.active then
+            local el = tick() - session.startTime
+            local acc = session.shots > 0 and (session.hits / session.shots * 100) or 0
+            statusLbl.Text = string.format(
+                "TRAINING  %.1fs / %ds  |  Hits %d/%d  |  Acc %.1f%%",
+                el, session.duration, session.hits, session.shots, acc)
+        else
+            statusLbl.Text = "Idle — Ready to train"
+        end
+    end)
+    local _, c2 = section(sc, "Statistics")
+    local statsLbl = new("TextLabel", {
+        BackgroundTransparency=1, Size=UDim2.new(1,0,0,60),
+        Font=FONT, TextSize=13, TextColor3=C.textDim,
+        TextXAlignment=Enum.TextXAlignment.Left, TextWrapped=true,
+    })
+    statsLbl.Parent = c2
+    task.spawn(function()
+        while true do
+            local st = State.aim.stats
+            local acc = (st.totalShots or 0) > 0 and ((st.totalHits or 0) / st.totalShots * 100) or 0
+            statsLbl.Text = string.format(
+                "Sessions: %d\nTotal Hits: %d / %d\nOverall Accuracy: %.1f%%\nBest Session: %.1f%%",
+                st.sessions or 0, st.totalHits or 0, st.totalShots or 0, acc, st.bestAccuracy or 0)
+            task.wait(0.5)
+        end
+    end)
+end)
+
+buildPage("Aim Lab", function(page)
+    local sc = scrollPage(page)
+    local _, c1 = section(sc, "Session")
+    buttonRow(c1, "▶  START FLICK SESSION (60s)", function()
+        startSession("flick", 60)
+        notify("system", "Session Started", "Flick — 60s. Click targets.")
+    end)
+    buttonRow(c1, "▶  START REACTION SESSION (30s)", function()
+        startSession("reaction", 30)
+        notify("system", "Session Started", "Reaction — 30s.")
+    end)
+    buttonRow(c1, "■  STOP CURRENT SESSION", function()
+        if session.active then stopSession(); notify("warning", "Stopped", "Session ended early.") end
+    end)
+
+    local _, c2 = section(sc, "Difficulty")
+    local diffLbl = new("TextLabel", {
+        BackgroundTransparency=1, Size=UDim2.new(1,0,0,20),
+        Font=FONTB, TextSize=13, TextColor3=C.cyan,
+        TextXAlignment=Enum.TextXAlignment.Left,
+        Text="Current: " .. string.upper(session.difficulty),
+    })
+    diffLbl.Parent = c2
+    for _, d in ipairs({"easy","medium","hard","insane"}) do
+        buttonRow(c2, "Set " .. string.upper(d), function()
+            session.difficulty = d
+            State.aim.difficulty = d
+            diffLbl.Text = "Current: " .. string.upper(d)
+            notify("info", "Difficulty", d); scheduleSave()
+        end)
+    end
+
+    local _, c3 = section(sc, "FOV / Sensitivity / Duration")
+    row(c3, "FOV",         function() return State.aim.fov         end, function(v) State.aim.fov = v end, 40, 120, "°")
+    row(c3, "Sensitivity", function() return State.aim.sensitivity end, function(v) State.aim.sensitivity = v end, 0.1, 3.0, "x")
+    row(c3, "Session Dur", function() return State.aim.duration    end, function(v)
+        State.aim.duration = math.floor(v); session.duration = math.floor(v)
+    end, 15, 180, "s")
+end)
+
+buildPage("Visual", function(page)
+    local sc = scrollPage(page)
+    local _, c1 = section(sc, "Target Overlays")
+    toggleRow(c1, "Enable visual overlays",    function() return State.visual.enabled  end, function(v) State.visual.enabled = v end)
+    toggleRow(c1, "Show name labels",          function() return State.visual.names    end, function(v) State.visual.names = v end)
+    toggleRow(c1, "Show distance",             function() return State.visual.distance end, function(v) State.visual.distance = v end)
+    toggleRow(c1, "Show bounding boxes",       function() return State.visual.box      end, function(v) State.visual.box = v end)
+
+    local _, c2 = section(sc, "Color & Alpha")
+    row(c2, "Red",       function() return State.visual.r/255 end, function(v) State.visual.r = math.floor(v*255) end, 0, 1)
+    row(c2, "Green",     function() return State.visual.g/255 end, function(v) State.visual.g = math.floor(v*255) end, 0, 1)
+    row(c2, "Blue",      function() return State.visual.b/255 end, function(v) State.visual.b = math.floor(v*255) end, 0, 1)
+    row(c2, "Alpha",     function() return State.visual.alpha end, function(v) State.visual.alpha = v end, 0, 1)
+    row(c2, "Thickness", function() return State.visual.thickness end, function(v) State.visual.thickness = math.floor(v) end, 1, 6)
+end)
+
+buildPage("Direction", function(page)
+    local sc = scrollPage(page)
+    local _, c1 = section(sc, "Direction Indicators")
+    toggleRow(c1, "Enable direction arrows", function() return State.direction.enabled end, function(v) State.direction.enabled = v end)
+    toggleRow(c1, "Show distance on arrow",  function() return State.direction.showDistance end, function(v) State.direction.showDistance = v end)
+
+    local _, c2 = section(sc, "Appearance")
+    row(c2, "Red",        function() return State.direction.r/255 end, function(v) State.direction.r = math.floor(v*255) end, 0, 1)
+    row(c2, "Green",      function() return State.direction.g/255 end, function(v) State.direction.g = math.floor(v*255) end, 0, 1)
+    row(c2, "Blue",       function() return State.direction.b/255 end, function(v) State.direction.b = math.floor(v*255) end, 0, 1)
+    row(c2, "Alpha",      function() return State.direction.alpha end, function(v) State.direction.alpha = v end, 0, 1)
+    row(c2, "Arrow Size", function() return State.direction.arrowSize end, function(v) State.direction.arrowSize = math.floor(v) end, 12, 48)
+end)
+
+buildPage("Crosshair", function(page)
+    local sc = scrollPage(page)
+    local _, c1 = section(sc, "Crosshair")
+    toggleRow(c1, "Enabled",     function() return State.crosshair.enabled end, function(v) State.crosshair.enabled = v; rebuildCrosshair() end)
+    toggleRow(c1, "Center dot",  function() return State.crosshair.dot     end, function(v) State.crosshair.dot = v; rebuildCrosshair() end)
+    toggleRow(c1, "Outline",     function() return State.crosshair.outline end, function(v) State.crosshair.outline = v; rebuildCrosshair() end)
+
+    local _, c2 = section(sc, "Dimensions")
+    row(c2, "Thickness", function() return State.crosshair.thickness end, function(v) State.crosshair.thickness = math.floor(v); rebuildCrosshair() end, 1, 6)
+    row(c2, "Length",    function() return State.crosshair.length    end, function(v) State.crosshair.length    = math.floor(v); rebuildCrosshair() end, 2, 20)
+    row(c2, "Gap",       function() return State.crosshair.gap       end, function(v) State.crosshair.gap       = math.floor(v); rebuildCrosshair() end, 0, 20)
+    row(c2, "Opacity",   function() return State.crosshair.opacity   end, function(v) State.crosshair.opacity   = v; rebuildCrosshair() end, 0, 1)
+
+    local _, c3 = section(sc, "Color")
+    row(c3, "Red",   function() return State.crosshair.r/255 end, function(v) State.crosshair.r = math.floor(v*255); rebuildCrosshair() end, 0, 1)
+    row(c3, "Green", function() return State.crosshair.g/255 end, function(v) State.crosshair.g = math.floor(v*255); rebuildCrosshair() end, 0, 1)
+    row(c3, "Blue",  function() return State.crosshair.b/255 end, function(v) State.crosshair.b = math.floor(v*255); rebuildCrosshair() end, 0, 1)
+end)
+
+buildPage("Skins", function(page)
+    new("TextLabel", {
+        BackgroundTransparency=1, Size=UDim2.new(1,0,0,36),
+        Font=FONTB, TextSize=15, TextColor3=C.text,
+        TextXAlignment=Enum.TextXAlignment.Left, Text="Skin Collection",
+    }).Parent = page
+    local grid = new("ScrollingFrame", {
+        Position=UDim2.new(0,0,0,40), Size=UDim2.new(1,0,1,-40),
+        BackgroundTransparency=1, BorderSizePixel=0, ScrollBarThickness=4,
+        AutomaticCanvasSize=Enum.AutomaticSize.Y,
+    })
+    grid.Parent = page
+    new("UIGridLayout", {
+        CellSize=UDim2.new(0, isMobile and 100 or 140, 0, 100),
+        CellPadding=UDim.new(0,8), SortOrder=Enum.SortOrder.LayoutOrder,
+    }).Parent = grid
+    for _, item in ipairs(CATALOG) do
+        local card = new("TextButton", {
+            BackgroundColor3=C.panelAlt, BorderSizePixel=0,
+            Text="", AutoButtonColor=false,
+        })
+        corner(10).Parent = card
+        stroke(item.color, 1, 0.4).Parent = card
+        card.Parent = grid
+        new("TextLabel", {
+            BackgroundTransparency=1,
+            Position=UDim2.new(0,8,0,6), Size=UDim2.new(1,-16,0,12),
+            Font=FONTB, TextSize=9, TextColor3=item.color,
+            TextXAlignment=Enum.TextXAlignment.Left,
+            Text=string.upper(item.rarity),
+        }).Parent = card
+        new("TextLabel", {
+            BackgroundTransparency=1,
+            Position=UDim2.new(0,8,0,22), Size=UDim2.new(1,-16,0,20),
+            Font=FONTB, TextSize=13, TextColor3=C.text,
+            TextXAlignment=Enum.TextXAlignment.Left, Text=item.name,
+        }).Parent = card
+        local sw = new("Frame", {
+            Position=UDim2.new(0,8,0,50), Size=UDim2.new(1,-16,0,40),
+            BackgroundColor3=item.color, BorderSizePixel=0,
+        })
+        corner(6).Parent = sw; sw.Parent = card
+        grad(C.panel, item.color, 45).Parent = sw
+        card.MouseButton1Click:Connect(function()
+            State.skins.equipped["primary"] = item.id
+            scheduleSave()
+            notify("success", "Equipped", item.name .. " (" .. item.rarity .. ")")
+        end)
+    end
+end)
+
+buildPage("Movement", function(page)
+    local sc = scrollPage(page)
+    local _, c1 = section(sc, "Movement Tutorials")
+    local tips = {
+        "Strafing — alternate A/D rapidly while tracking a target.",
+        "Jump Timing — jump just before a shot lands to break tracking.",
+        "Counter-Strafe — tap opposite key to decel faster than releasing.",
+        "Peeking — short, deliberate peaks. Long peeks are free kills.",
+        "Crosshair Placement — keep at head height, near corners.",
+    }
+    for _, tip in ipairs(tips) do
+        new("TextLabel", {
+            BackgroundTransparency=1, Size=UDim2.new(1,0,0,0),
+            AutomaticSize=Enum.AutomaticSize.Y,
+            Font=FONT, TextSize=12, TextColor3=C.textDim,
+            TextXAlignment=Enum.TextXAlignment.Left, TextWrapped=true,
+            Text="• " .. tip,
+        }).Parent = c1
+    end
+    local _, c2 = section(sc, "Practice Challenges")
+    buttonRow(c2, "Strafe Drill (60s)",     function()
+        notify("system", "Strafe Drill", "Alternate A/D for 60s while tracking.")
+    end)
+    buttonRow(c2, "Jump Break Drill (60s)", function()
+        notify("system", "Jump Drill", "Jump to break imaginary tracking for 60s.")
+    end)
+end)
+
+buildPage("Settings", function(page)
+    local sc = scrollPage(page)
+    local _, c1 = section(sc, "Interface")
+    row(c1, "UI Scale", function() return State.uiScale end, function(v)
+        State.uiScale = v
+        window.Size = UDim2.fromOffset(math.floor(WIN_W * v), math.floor(WIN_H * v))
+    end, 0.7, 1.3)
+
+    local _, c2 = section(sc, "Configuration")
+    buttonRow(c2, "Save Config", function()
+        save(); notify("success", "Config Saved", "Written to disk.")
+    end)
+    buttonRow(c2, "Reset Defaults", function()
+        State = deepCopy(DEFAULT); save()
+        notify("warning", "Reset", "Config reset — reopen menu to refresh.")
+    end)
+    buttonRow(c2, "Export Config (F9 console)", function()
+        local js = HttpService:JSONEncode(State)
+        print("[PUFF-EXPORT]", js)
+        notify("config", "Exported", "See F9 for JSON.")
+    end)
+end)
+
+buildPage("Keybinds", function(page)
+    local sc = scrollPage(page)
+    local _, c1 = section(sc, "Menu Keybinds")
+    local binds = {
+        {key="toggle", label="Toggle Menu"},
+        {key="close",  label="Close Menu"},
+        {key="reset",  label="Reset Config"},
+    }
+    for _, b in ipairs(binds) do
+        local f = new("Frame", { Size=UDim2.new(1,0,0,34), BackgroundTransparency=1 })
+        f.Parent = c1
+        new("TextLabel", {
+            BackgroundTransparency=1, Size=UDim2.new(0.6,0,1,0),
+            Font=FONT, TextSize=12, TextColor3=C.textDim,
+            TextXAlignment=Enum.TextXAlignment.Left, Text=b.label,
+        }).Parent = f
+        local bb = new("TextButton", {
+            AnchorPoint=Vector2.new(1,0.5), Position=UDim2.new(1,0,0.5,0),
+            Size=UDim2.fromOffset(110,28), BackgroundColor3=C.panelHi,
+            AutoButtonColor=false, Font=FONTB, TextSize=12, TextColor3=C.cyan,
+            Text=State.keybinds[b.key] or "-", BorderSizePixel=0,
+        })
+        corner(6).Parent = bb; bb.Parent = f
+        bb.MouseButton1Click:Connect(function()
+            bb.Text = "[press key]"
+            local conn
+            conn = UIS.InputBegan:Connect(function(inp, gp)
+                if gp or inp.UserInputType ~= Enum.UserInputType.Keyboard then return end
+                conn:Disconnect()
+                State.keybinds[b.key] = inp.KeyCode.Name
+                bb.Text = inp.KeyCode.Name
+                scheduleSave()
+                notify("success", "Rebound", b.label .. " → " .. inp.KeyCode.Name)
+            end)
+        end)
+    end
+end)
+
+buildPage("Performance", function(page)
+    local sc = scrollPage(page)
+    local _, c1 = section(sc, "Metrics")
+    local metrics = new("TextLabel", {
+        BackgroundTransparency=1, Size=UDim2.new(1,0,0,70),
+        Font=FONT, TextSize=13, TextColor3=C.textDim,
+        TextXAlignment=Enum.TextXAlignment.Left, TextWrapped=true, Text="...",
+    })
+    metrics.Parent = c1
+    local samples = {}
+    RunService.RenderStepped:Connect(function(dt)
+        table.insert(samples, dt)
+        if #samples > 60 then table.remove(samples, 1) end
+    end)
+    task.spawn(function()
+        while true do
+            local sum = 0
+            for _, v in ipairs(samples) do sum += v end
+            local avg = (#samples > 0) and (sum / #samples) or 0.016
+            local fps = 1 / math.max(avg, 0.001)
+            local mem = 0; pcall(function() mem = math.floor(collectgarbage("count") / 1024) end)
+            metrics.Text = string.format(
+                "FPS: %.1f\nFrame: %.2f ms\nLua Heap: %d MB\nActive Targets: %d\nSession: %s",
+                fps, avg * 1000, mem, #activeTargets,
+                session.active and string.format("%.1fs / %ds", tick() - session.startTime, session.duration) or "idle")
+            task.wait(0.5)
+        end
+    end)
+end)
+
+selectTab("Dashboard")
+
+-- ── Window controls ───────────────────────────────────────────────────────
+local dragging, dragStart, startPos = false, nil, nil
+titlebar.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+       or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true; dragStart = input.Position; startPos = window.Position
+    end
+end)
+UIS.InputChanged:Connect(function(input)
+    if not dragging then return end
+    if input.UserInputType ~= Enum.UserInputType.MouseMovement
+       and input.UserInputType ~= Enum.UserInputType.Touch then return end
+    local d = input.Position - dragStart
+    window.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X,
+                                startPos.Y.Scale, startPos.Y.Offset + d.Y)
+end)
+UIS.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+       or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = false
+    end
+end)
+
+local minimized = false
+local expandedSize = UDim2.fromOffset(WIN_W, WIN_H)
+minBtn.MouseButton1Click:Connect(function()
+    minimized = not minimized
+    window.Size = minimized and UDim2.fromOffset(WIN_W, 44) or expandedSize
+end)
+
+local function openMenu()  window.Visible = true;  backdrop.Visible = true  end
+local function closeMenu() window.Visible = false; backdrop.Visible = false end
+closeBtn.MouseButton1Click:Connect(closeMenu)
+
+-- ── Keybinds ──────────────────────────────────────────────────────────────
+UIS.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    local kc = input.KeyCode and input.KeyCode.Name
+    if kc == State.keybinds.toggle then
+        if window.Visible then closeMenu() else openMenu() end
+    elseif kc == State.keybinds.close then
+        closeMenu()
+    elseif kc == State.keybinds.reset then
+        State = deepCopy(DEFAULT); save()
+        notify("warning", "Reset", "Config reset.")
+    end
+end)
+
+-- ── Boot ──────────────────────────────────────────────────────────────────
+openMenu()
+notify("system", "PUFF RIVALS ULTRA",
+       "Loaded. Press " .. State.keybinds.toggle .. " to toggle, "
+       .. State.keybinds.close .. " to close.", 6)
+notify("config", "Config",
+       FILE_OK and "Persistence enabled (" .. CONFIG_PATH .. ")."
+                 or "Persistence unavailable — executor lacks writefile.")
