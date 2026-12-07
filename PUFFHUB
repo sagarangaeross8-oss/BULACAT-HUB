@@ -1,5 +1,5 @@
 --!strict
--- PUFFHUB // RIVALS Combined Script: Loader + Clickable/Draggable ScreenGui + Bubble + Red Enemy / Blue Teammate Body Highlights + ESP + 1v1 & Multi-Lobby No-Wall Aimbot.
+-- PUFFHUB // RIVALS Combined Script: Loader + Clickable/Draggable ScreenGui + Bubble + Red Enemy / Blue Teammate Body Highlights + ESP + Shard Finder + All-Gun Local Skins + Sky Color Changer + 1v1 & Multi-Lobby No-Wall Aimbot.
 
 if not game:IsLoaded() then
     game.Loaded:Wait()
@@ -9,6 +9,7 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
+local Lighting = game:GetService("Lighting")
 local CoreGui = game:GetService("CoreGui")
 
 local RENDER_BIND_NAME = "PuffHubRivalsStableLoop"
@@ -219,7 +220,7 @@ while localPlayer == nil do
     task.wait()
 end
 
-pctNow = stepLoader(pctNow, 0.75, "Building PUFFHUB Interface...")
+pctNow = stepLoader(pctNow, 0.75, "Loading Skins, Sky Shaders & Shard Finder...")
 while Workspace.CurrentCamera == nil do
     Workspace:GetPropertyChangedSignal("CurrentCamera"):Wait()
     task.wait()
@@ -229,11 +230,148 @@ pctNow = stepLoader(pctNow, 1.00, "PUFFHUB Ready")
 task.wait(0.06)
 destroyLoader()
 
+type SkinPreset = {
+    Name: string,
+    PrimaryColor: Color3,
+    AccentColor: Color3,
+    Material: Enum.Material,
+}
+
+type SkyPreset = {
+    Name: string,
+    ClockTime: number,
+    Brightness: number,
+    Ambient: Color3,
+    OutdoorAmbient: Color3,
+    SkyTint: Color3,
+    AtmoColor: Color3,
+    AtmoDecay: Color3,
+    AtmoDensity: number,
+    CcTint: Color3,
+    Contrast: number,
+    Saturation: number,
+}
+
+local SKIN_PRESETS: { SkinPreset } = {
+    {
+        Name = "GALAXY",
+        PrimaryColor = Color3.fromRGB(92, 36, 210),
+        AccentColor = Color3.fromRGB(64, 215, 255),
+        Material = Enum.Material.Neon,
+    },
+    {
+        Name = "MAGMA",
+        PrimaryColor = Color3.fromRGB(220, 48, 24),
+        AccentColor = Color3.fromRGB(255, 185, 45),
+        Material = Enum.Material.Neon,
+    },
+    {
+        Name = "CYBER",
+        PrimaryColor = Color3.fromRGB(16, 224, 172),
+        AccentColor = Color3.fromRGB(255, 64, 180),
+        Material = Enum.Material.ForceField,
+    },
+    {
+        Name = "GOLD",
+        PrimaryColor = Color3.fromRGB(245, 196, 52),
+        AccentColor = Color3.fromRGB(255, 245, 180),
+        Material = Enum.Material.Metal,
+    },
+    {
+        Name = "FROST",
+        PrimaryColor = Color3.fromRGB(95, 210, 255),
+        AccentColor = Color3.fromRGB(235, 250, 255),
+        Material = Enum.Material.Glass,
+    },
+    {
+        Name = "VOID",
+        PrimaryColor = Color3.fromRGB(24, 18, 42),
+        AccentColor = Color3.fromRGB(185, 72, 255),
+        Material = Enum.Material.Neon,
+    },
+    {
+        Name = "EMERALD",
+        PrimaryColor = Color3.fromRGB(22, 198, 92),
+        AccentColor = Color3.fromRGB(170, 255, 196),
+        Material = Enum.Material.Neon,
+    },
+    {
+        Name = "HYPER",
+        PrimaryColor = Color3.fromRGB(255, 58, 146),
+        AccentColor = Color3.fromRGB(58, 228, 255),
+        Material = Enum.Material.ForceField,
+    },
+}
+
+local SKY_PRESETS: { SkyPreset } = {
+    {
+        Name = "VIOLET",
+        ClockTime = 20.5,
+        Brightness = 2.2,
+        Ambient = Color3.fromRGB(68, 34, 128),
+        OutdoorAmbient = Color3.fromRGB(112, 56, 196),
+        SkyTint = Color3.fromRGB(154, 88, 255),
+        AtmoColor = Color3.fromRGB(128, 64, 224),
+        AtmoDecay = Color3.fromRGB(48, 20, 96),
+        AtmoDensity = 0.28,
+        CcTint = Color3.fromRGB(226, 198, 255),
+        Contrast = 0.10,
+        Saturation = 0.22,
+    },
+    {
+        Name = "NAVY BLUE",
+        ClockTime = 22.0,
+        Brightness = 1.9,
+        Ambient = Color3.fromRGB(18, 36, 86),
+        OutdoorAmbient = Color3.fromRGB(28, 64, 148),
+        SkyTint = Color3.fromRGB(42, 108, 235),
+        AtmoColor = Color3.fromRGB(26, 62, 152),
+        AtmoDecay = Color3.fromRGB(10, 22, 58),
+        AtmoDensity = 0.30,
+        CcTint = Color3.fromRGB(194, 220, 255),
+        Contrast = 0.12,
+        Saturation = 0.18,
+    },
+    {
+        Name = "NEON DUSK",
+        ClockTime = 18.4,
+        Brightness = 2.3,
+        Ambient = Color3.fromRGB(88, 32, 92),
+        OutdoorAmbient = Color3.fromRGB(168, 68, 146),
+        SkyTint = Color3.fromRGB(224, 96, 198),
+        AtmoColor = Color3.fromRGB(186, 74, 168),
+        AtmoDecay = Color3.fromRGB(54, 22, 82),
+        AtmoDensity = 0.24,
+        CcTint = Color3.fromRGB(255, 204, 240),
+        Contrast = 0.08,
+        Saturation = 0.25,
+    },
+    {
+        Name = "MIDNIGHT",
+        ClockTime = 0.0,
+        Brightness = 1.4,
+        Ambient = Color3.fromRGB(14, 22, 46),
+        OutdoorAmbient = Color3.fromRGB(22, 38, 78),
+        SkyTint = Color3.fromRGB(32, 58, 120),
+        AtmoColor = Color3.fromRGB(18, 32, 74),
+        AtmoDecay = Color3.fromRGB(8, 14, 34),
+        AtmoDensity = 0.34,
+        CcTint = Color3.fromRGB(180, 206, 245),
+        Contrast = 0.14,
+        Saturation = 0.10,
+    },
+}
+
 local State = {
     MenuOpen = true,
     EspEnabled = true,
     BodyHighlightEnabled = true,
     TeamDetectorEnabled = true,
+    ShardFinderEnabled = true,
+    SkinsEnabled = true,
+    SkinIndex = 1,
+    SkyEnabled = true,
+    SkyIndex = 1,
     CornerBoxes = true,
     LinesEnabled = false,
     HealthBarEnabled = true,
@@ -271,6 +409,13 @@ type TargetEntry = {
     Humanoid: Humanoid,
 }
 
+type ShardEntry = {
+    Key: string,
+    Name: string,
+    TargetInstance: Instance,
+    Part: BasePart,
+}
+
 type EspVisual = {
     Corners: { any },
     HpBg: any,
@@ -279,8 +424,423 @@ type EspVisual = {
     Label: any,
 }
 
+type ShardVisual = {
+    Box: any,
+    Line: any,
+    Label: any,
+}
+
+type OriginalPartStyle = {
+    Color: Color3,
+    Material: Enum.Material,
+    Transparency: number,
+}
+
+type OriginalLightingState = {
+    ClockTime: number,
+    Brightness: number,
+    Ambient: Color3,
+    OutdoorAmbient: Color3,
+}
+
 local visuals: { [string]: EspVisual } = {}
 local bodyHighlights: { [string]: Highlight } = {}
+local shardVisuals: { [string]: ShardVisual } = {}
+local shardHighlights: { [string]: Highlight } = {}
+local skinnedParts: { [BasePart]: OriginalPartStyle } = {}
+local skinOverlays: { [string]: SelectionBox } = {}
+
+local origLighting: OriginalLightingState? = nil
+local puffSky: Sky? = nil
+local puffAtmo: Atmosphere? = nil
+local puffCc: ColorCorrectionEffect? = nil
+
+local BODY_PART_NAMES: { [string]: boolean } = {
+    Head = true,
+    Torso = true,
+    UpperTorso = true,
+    LowerTorso = true,
+    LeftArm = true,
+    RightArm = true,
+    LeftLeg = true,
+    RightLeg = true,
+    LeftUpperArm = true,
+    LeftLowerArm = true,
+    LeftHand = true,
+    RightUpperArm = true,
+    RightLowerArm = true,
+    RightHand = true,
+    LeftUpperLeg = true,
+    LeftLowerLeg = true,
+    LeftFoot = true,
+    RightUpperLeg = true,
+    RightLowerLeg = true,
+    RightFoot = true,
+    HumanoidRootPart = true,
+}
+
+local UNLOCK_ATTR_NAMES: { string } = {
+    "Unlocked",
+    "Owned",
+    "IsUnlocked",
+    "IsOwned",
+    "HasSkin",
+    "HasWeapon",
+    "Equipped",
+}
+
+local function getActiveSkin(): SkinPreset
+    local idx = math.clamp(State.SkinIndex, 1, #SKIN_PRESETS)
+    return SKIN_PRESETS[idx]
+end
+
+local function getActiveSky(): SkyPreset
+    local idx = math.clamp(State.SkyIndex, 1, #SKY_PRESETS)
+    return SKY_PRESETS[idx]
+end
+
+local function ensureOriginalLighting()
+    if origLighting == nil then
+        origLighting = {
+            ClockTime = Lighting.ClockTime,
+            Brightness = Lighting.Brightness,
+            Ambient = Lighting.Ambient,
+            OutdoorAmbient = Lighting.OutdoorAmbient,
+        }
+    end
+end
+
+local function clearSkyShader()
+    if origLighting ~= nil then
+        local saved = origLighting
+        pcall(function()
+            Lighting.ClockTime = saved.ClockTime
+            Lighting.Brightness = saved.Brightness
+            Lighting.Ambient = saved.Ambient
+            Lighting.OutdoorAmbient = saved.OutdoorAmbient
+        end)
+    end
+    if puffSky ~= nil then
+        pcall(function()
+            puffSky:Destroy()
+        end)
+        puffSky = nil
+    end
+    if puffAtmo ~= nil then
+        pcall(function()
+            puffAtmo:Destroy()
+        end)
+        puffAtmo = nil
+    end
+    if puffCc ~= nil then
+        pcall(function()
+            puffCc:Destroy()
+        end)
+        puffCc = nil
+    end
+end
+
+local function updateSkyShader()
+    if not State.SkyEnabled then
+        clearSkyShader()
+        return
+    end
+
+    ensureOriginalLighting()
+    local preset = getActiveSky()
+
+    pcall(function()
+        Lighting.ClockTime = preset.ClockTime
+        Lighting.Brightness = preset.Brightness
+        Lighting.Ambient = preset.Ambient
+        Lighting.OutdoorAmbient = preset.OutdoorAmbient
+    end)
+
+    if puffSky == nil or puffSky.Parent ~= Lighting then
+        if puffSky ~= nil then
+            pcall(function()
+                puffSky:Destroy()
+            end)
+        end
+        local s = Instance.new("Sky")
+        s.Name = "PuffHubSkyShader"
+        s.StarCount = 3500
+        s.CelestialBodiesShown = true
+        s.Parent = Lighting
+        puffSky = s
+    end
+
+    if puffAtmo == nil or puffAtmo.Parent ~= Lighting then
+        if puffAtmo ~= nil then
+            pcall(function()
+                puffAtmo:Destroy()
+            end)
+        end
+        local a = Instance.new("Atmosphere")
+        a.Name = "PuffHubAtmosphere"
+        a.Haze = 1.4
+        a.Glare = 0.25
+        a.Parent = Lighting
+        puffAtmo = a
+    end
+
+    if puffCc == nil or puffCc.Parent ~= Lighting then
+        if puffCc ~= nil then
+            pcall(function()
+                puffCc:Destroy()
+            end)
+        end
+        local cc = Instance.new("ColorCorrectionEffect")
+        cc.Name = "PuffHubColorCorrection"
+        cc.Parent = Lighting
+        puffCc = cc
+    end
+
+    pcall(function()
+        if puffAtmo ~= nil then
+            puffAtmo.Density = preset.AtmoDensity
+            puffAtmo.Color = preset.AtmoColor
+            puffAtmo.Decay = preset.AtmoDecay
+        end
+        if puffCc ~= nil then
+            puffCc.TintColor = preset.CcTint
+            puffCc.Contrast = preset.Contrast
+            puffCc.Saturation = preset.Saturation
+        end
+        if puffSky ~= nil then
+            local existingSky = Lighting:FindFirstChildOfClass("Sky")
+            if existingSky ~= nil and existingSky ~= puffSky then
+                puffSky.SkyboxBk = existingSky.SkyboxBk
+                puffSky.SkyboxDn = existingSky.SkyboxDn
+                puffSky.SkyboxFt = existingSky.SkyboxFt
+                puffSky.SkyboxLf = existingSky.SkyboxLf
+                puffSky.SkyboxRt = existingSky.SkyboxRt
+                puffSky.SkyboxUp = existingSky.SkyboxUp
+                puffSky.SunTextureId = existingSky.SunTextureId
+                puffSky.MoonTextureId = existingSky.MoonTextureId
+            end
+        end
+    end)
+end
+
+local function isBodyOrAccessoryPart(part: BasePart): boolean
+    if BODY_PART_NAMES[part.Name] then
+        return true
+    end
+    local lower = string.lower(part.Name)
+    if string.find(lower, "arm", 1, true) ~= nil
+        or string.find(lower, "hand", 1, true) ~= nil
+        or string.find(lower, "glove", 1, true) ~= nil
+        or string.find(lower, "sleeve", 1, true) ~= nil
+        or string.find(lower, "finger", 1, true) ~= nil
+        or string.find(lower, "wrist", 1, true) ~= nil
+    then
+        return true
+    end
+    local cur: Instance? = part.Parent
+    while cur ~= nil and cur ~= Workspace do
+        if cur:IsA("Accessory") then
+            return true
+        end
+        cur = cur.Parent
+    end
+    return false
+end
+
+-- Local-only locker flag toggles for you only
+local function unlockAllLocalLockerData()
+    if localPlayer == nil then
+        return
+    end
+
+    local containers: { Instance } = { localPlayer }
+    local pg = localPlayer:FindFirstChild("PlayerGui")
+    if pg ~= nil then
+        table.insert(containers, pg)
+    end
+
+    for _, root in ipairs(containers) do
+        for _, desc in ipairs(root:GetDescendants()) do
+            if desc:IsA("BoolValue") then
+                local lower = string.lower(desc.Name)
+                if string.find(lower, "unlock", 1, true) ~= nil
+                    or string.find(lower, "own", 1, true) ~= nil
+                    or string.find(lower, "skin", 1, true) ~= nil
+                    or string.find(lower, "wrap", 1, true) ~= nil
+                    or string.find(lower, "weapon", 1, true) ~= nil
+                then
+                    pcall(function()
+                        desc.Value = true
+                    end)
+                end
+            end
+            for _, attrName in ipairs(UNLOCK_ATTR_NAMES) do
+                local val = desc:GetAttribute(attrName)
+                if typeof(val) == "boolean" and val == false then
+                    pcall(function()
+                        desc:SetAttribute(attrName, true)
+                    end)
+                end
+            end
+        end
+    end
+end
+
+local function clearLocalSkins()
+    for part, orig in pairs(skinnedParts) do
+        pcall(function()
+            if part ~= nil and part.Parent ~= nil then
+                part.Color = orig.Color
+                part.Material = orig.Material
+                part.Transparency = orig.Transparency
+            end
+        end)
+        skinnedParts[part] = nil
+    end
+    for key, box in pairs(skinOverlays) do
+        pcall(function()
+            box:Destroy()
+        end)
+        skinOverlays[key] = nil
+    end
+end
+
+local function styleWeaponContainer(container: Instance, preset: SkinPreset, activeKeys: { [string]: boolean })
+    for _, desc in ipairs(container:GetDescendants()) do
+        if desc:IsA("BasePart") then
+            if isBodyOrAccessoryPart(desc) then
+                continue
+            end
+            if desc.Transparency >= 0.98 then
+                continue
+            end
+
+            if skinnedParts[desc] == nil then
+                skinnedParts[desc] = {
+                    Color = desc.Color,
+                    Material = desc.Material,
+                    Transparency = desc.Transparency,
+                }
+            end
+
+            local lowerName = string.lower(desc.Name)
+            local isDetail = string.find(lowerName, "sight", 1, true) ~= nil
+                or string.find(lowerName, "barrel", 1, true) ~= nil
+                or string.find(lowerName, "scope", 1, true) ~= nil
+                or string.find(lowerName, "tip", 1, true) ~= nil
+                or string.find(lowerName, "accent", 1, true) ~= nil
+                or string.find(lowerName, "blade", 1, true) ~= nil
+                or string.find(lowerName, "edge", 1, true) ~= nil
+                or string.find(lowerName, "ring", 1, true) ~= nil
+                or string.find(lowerName, "mag", 1, true) ~= nil
+
+            pcall(function()
+                desc.Color = if isDetail then preset.AccentColor else preset.PrimaryColor
+                desc.Material = preset.Material
+            end)
+
+            local key = "skn_" .. desc:GetDebugId()
+            activeKeys[key] = true
+            local box = skinOverlays[key]
+            if box == nil then
+                local createdBox = Instance.new("SelectionBox")
+                createdBox.Name = "PuffHubLocalSkinOverlay"
+                createdBox.Adornee = desc
+                createdBox.Color3 = preset.AccentColor
+                createdBox.LineThickness = 0.012
+                createdBox.SurfaceColor3 = preset.PrimaryColor
+                createdBox.SurfaceTransparency = 0.80
+                createdBox.Parent = desc
+                skinOverlays[key] = createdBox
+            else
+                box.Adornee = desc
+                box.Color3 = preset.AccentColor
+                box.SurfaceColor3 = preset.PrimaryColor
+            end
+        end
+    end
+end
+
+-- Applies selected skin to all your weapons, melees, viewmodels, backpack & starter gear locally
+local function updateLocalGunSkins()
+    if not State.SkinsEnabled or localPlayer == nil then
+        clearLocalSkins()
+        return
+    end
+
+    unlockAllLocalLockerData()
+
+    local preset = getActiveSkin()
+    local activeKeys: { [string]: boolean } = {}
+
+    local char = localPlayer.Character
+    if char ~= nil then
+        for _, child in ipairs(char:GetChildren()) do
+            if (child:IsA("Tool") or child:IsA("Model") or child:IsA("Folder")) and not child:IsA("Accessory") then
+                styleWeaponContainer(child, preset, activeKeys)
+            end
+        end
+    end
+
+    local backpack = localPlayer:FindFirstChildOfClass("Backpack")
+    if backpack ~= nil then
+        for _, item in ipairs(backpack:GetChildren()) do
+            styleWeaponContainer(item, preset, activeKeys)
+        end
+    end
+
+    local starterGear = localPlayer:FindFirstChild("StarterGear")
+    if starterGear ~= nil then
+        for _, item in ipairs(starterGear:GetChildren()) do
+            styleWeaponContainer(item, preset, activeKeys)
+        end
+    end
+
+    local cam = Workspace.CurrentCamera
+    if cam ~= nil then
+        for _, child in ipairs(cam:GetChildren()) do
+            if child:IsA("Model") or child:IsA("Tool") or child:IsA("Folder") then
+                styleWeaponContainer(child, preset, activeKeys)
+            end
+        end
+    end
+
+    local myLower = string.lower(localPlayer.Name)
+    for _, child in ipairs(Workspace:GetChildren()) do
+        if child ~= char and (child:IsA("Model") or child:IsA("Folder")) then
+            local cLower = string.lower(child.Name)
+            if string.find(cLower, "viewmodel", 1, true) ~= nil
+                or string.find(cLower, myLower, 1, true) ~= nil
+                or string.find(cLower, "weapon", 1, true) ~= nil
+            then
+                styleWeaponContainer(child, preset, activeKeys)
+            end
+        end
+    end
+
+    for part, orig in pairs(skinnedParts) do
+        local key = "skn_" .. part:GetDebugId()
+        if not activeKeys[key] then
+            pcall(function()
+                if part ~= nil and part.Parent ~= nil then
+                    part.Color = orig.Color
+                    part.Material = orig.Material
+                    part.Transparency = orig.Transparency
+                end
+            end)
+            skinnedParts[part] = nil
+        end
+    end
+
+    for key, box in pairs(skinOverlays) do
+        if not activeKeys[key] or box.Adornee == nil or box.Adornee.Parent == nil then
+            pcall(function()
+                box:Destroy()
+            end)
+            skinOverlays[key] = nil
+        end
+    end
+end
 
 local function createEspVisual(): EspVisual?
     local corners: { any } = {}
@@ -371,12 +931,80 @@ local function ensureEspVisual(key: string): EspVisual?
     return created
 end
 
+local function createShardVisual(): ShardVisual?
+    local box = makeDrawing("Square", {
+        Visible = false,
+        Filled = false,
+        Thickness = 1.8,
+        Color = Color3.fromRGB(64, 242, 255),
+        Transparency = 1.0,
+    })
+    local line = makeDrawing("Line", {
+        Visible = false,
+        Thickness = 1.3,
+        Color = Color3.fromRGB(64, 242, 255),
+        Transparency = 0.85,
+    })
+    local label = makeDrawing("Text", {
+        Visible = false,
+        Size = 12,
+        Center = true,
+        Outline = true,
+        Color = Color3.fromRGB(115, 250, 255),
+        Transparency = 1.0,
+    })
+    if box == nil or line == nil or label == nil then
+        safeRemove(box)
+        safeRemove(line)
+        safeRemove(label)
+        return nil
+    end
+    return {
+        Box = box,
+        Line = line,
+        Label = label,
+    }
+end
+
+local function hideShardVisual(v: ShardVisual)
+    safeSet(v.Box, "Visible", false)
+    safeSet(v.Line, "Visible", false)
+    safeSet(v.Label, "Visible", false)
+end
+
+local function destroyShardVisual(v: ShardVisual)
+    safeRemove(v.Box)
+    safeRemove(v.Line)
+    safeRemove(v.Label)
+end
+
+local function ensureShardVisual(key: string): ShardVisual?
+    local existing = shardVisuals[key]
+    if existing ~= nil then
+        return existing
+    end
+    local created = createShardVisual()
+    if created ~= nil then
+        shardVisuals[key] = created
+    end
+    return created
+end
+
 local function clearBodyHighlights()
     for key, hl in pairs(bodyHighlights) do
         pcall(function()
             hl:Destroy()
         end)
         bodyHighlights[key] = nil
+    end
+end
+
+local function clearShardHighlights()
+    for key, hl in pairs(shardHighlights) do
+        pcall(function()
+            hl:Destroy()
+        end)
+        shardHighlights[key] = nil
     end
 end
 
@@ -418,6 +1046,37 @@ local function syncBodyHighlight(key: string, model: Model, show: boolean, isTea
     else
         existing.FillColor = fillColor
         existing.OutlineColor = outlineColor
+    end
+end
+
+local function syncShardHighlight(key: string, target: Instance, show: boolean)
+    local existing = shardHighlights[key]
+    if not show then
+        if existing ~= nil then
+            pcall(function()
+                existing:Destroy()
+            end)
+            shardHighlights[key] = nil
+        end
+        return
+    end
+
+    if existing == nil or existing.Adornee ~= target then
+        if existing ~= nil then
+            pcall(function()
+                existing:Destroy()
+            end)
+        end
+        local hl = Instance.new("Highlight")
+        hl.Name = "PuffHubShardHighlight"
+        hl.Adornee = target
+        hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        hl.FillColor = Color3.fromRGB(48, 240, 255)
+        hl.FillTransparency = 0.12
+        hl.OutlineColor = Color3.fromRGB(255, 232, 110)
+        hl.OutlineTransparency = 0.0
+        hl.Parent = Workspace
+        shardHighlights[key] = hl
     end
 end
 
@@ -492,7 +1151,7 @@ bubbleStroke.Parent = bubbleBtn
 
 local panelFrame = Instance.new("Frame")
 panelFrame.Name = "PuffHubPanel"
-panelFrame.Size = UDim2.fromOffset(316, 408)
+panelFrame.Size = UDim2.fromOffset(316, 476)
 panelFrame.Position = UDim2.fromOffset(18, 102)
 panelFrame.BackgroundColor3 = Color3.fromRGB(8, 18, 40)
 panelFrame.BackgroundTransparency = 0.34
@@ -571,7 +1230,7 @@ statsLabel.TextXAlignment = Enum.TextXAlignment.Left
 statsLabel.TextYAlignment = Enum.TextYAlignment.Center
 statsLabel.Font = Enum.Font.GothamMedium
 statsLabel.TextSize = 12
-statsLabel.Text = "Enemies: 0 | Aim: IDLE\nFOV: 175px | Assist: 80/100\nLocked: None"
+statsLabel.Text = "Enemies: 0 | Shards: 0 | Sky: VIOLET\nFOV: 175px | Assist: 80/100\nLocked: None"
 statsLabel.Parent = panelFrame
 
 local statsCorner = Instance.new("UICorner")
@@ -618,25 +1277,30 @@ local btnBody = createGridButton("BODY ESP: ON", 10, 152, 144, 28)
 local btnTeam = createGridButton("TEAM DET: ON", 162, 152, 144, 28)
 local btnAuto = createGridButton("AUTO: ON", 10, 186, 144, 28)
 local btnBone = createGridButton("BONE: HEAD", 162, 186, 144, 28)
-local btnDummy = createGridButton("DUMMIES: ON", 10, 220, 296, 28)
+local btnDummy = createGridButton("DUMMIES: ON", 10, 220, 144, 28)
+local btnShards = createGridButton("SHARDS: ON", 162, 220, 144, 28)
+local btnSkins = createGridButton("ALL SKINS: ON", 10, 254, 144, 28)
+local btnSkinCycle = createGridButton("SKIN: GALAXY", 162, 254, 144, 28)
+local btnSky = createGridButton("SKY: ON", 10, 288, 144, 28)
+local btnSkyCycle = createGridButton("SKY: VIOLET", 162, 288, 144, 28)
 
-local btnFovMinus = createGridButton("- FOV", 10, 254, 70, 28)
-local btnFovPlus = createGridButton("+ FOV", 84, 254, 70, 28)
-local btnAsMinus = createGridButton("- AST", 162, 254, 70, 28)
-local btnAsPlus = createGridButton("+ AST", 236, 254, 70, 28)
+local btnFovMinus = createGridButton("- FOV", 10, 322, 70, 28)
+local btnFovPlus = createGridButton("+ FOV", 84, 322, 70, 28)
+local btnAsMinus = createGridButton("- AST", 162, 322, 70, 28)
+local btnAsPlus = createGridButton("+ AST", 236, 322, 70, 28)
 
-local btnClosePanel = createGridButton("CLOSE UI (TAP PUFF BUBBLE TO OPEN)", 10, 290, 296, 30)
+local btnClosePanel = createGridButton("CLOSE UI (TAP PUFF BUBBLE TO OPEN)", 10, 358, 296, 30)
 
 local footerLabel = Instance.new("TextLabel")
-footerLabel.Size = UDim2.new(1, -20, 0, 74)
-footerLabel.Position = UDim2.fromOffset(10, 328)
+footerLabel.Size = UDim2.new(1, -20, 0, 76)
+footerLabel.Position = UDim2.fromOffset(10, 394)
 footerLabel.BackgroundTransparency = 1
 footerLabel.TextColor3 = Color3.fromRGB(148, 204, 255)
 footerLabel.TextXAlignment = Enum.TextXAlignment.Left
 footerLabel.TextYAlignment = Enum.TextYAlignment.Top
 footerLabel.Font = Enum.Font.Gotham
 footerLabel.TextSize = 11
-footerLabel.Text = "• Other side = RED & aimable; Teammates = BLUE\n• Aim only locks visible enemies (no wall aim)\n• Drag PUFF bubble anywhere; tap to open/close"
+footerLabel.Text = "• All guns/melees skinned locally; Sky & Shards live\n• Enemies = RED; Teammates = BLUE; Shards = CYAN\n• Drag PUFF bubble anywhere; tap to open/close"
 footerLabel.Parent = panelFrame
 
 local fovRing = makeDrawing("Circle", {
@@ -650,9 +1314,12 @@ local fovRing = makeDrawing("Circle", {
 
 local lastTargetName = "None"
 local lastEnemyCount = 0
+local lastShardCount = 0
 local lastAimActive = false
 
 local function refreshGuiVisuals()
+    local skinPreset = getActiveSkin()
+    local skyPreset = getActiveSky()
     panelFrame.Visible = State.MenuOpen
     bubbleBtn.Text = if State.MenuOpen then "PUFF\nHUB" else "PUFF\nOPEN"
     bubbleStroke.Color = if lastAimActive
@@ -667,11 +1334,17 @@ local function refreshGuiVisuals()
     styleToggleButton(btnAuto, "AUTO: " .. (if State.AimHoldToggle then "ON" else "OFF"), State.AimHoldToggle)
     styleToggleButton(btnBone, "BONE: " .. (if State.AimHeadBone then "HEAD" else "BODY"), State.AimHeadBone)
     styleToggleButton(btnDummy, "DUMMIES: " .. (if State.IncludeDummies then "ON" else "OFF"), State.IncludeDummies)
+    styleToggleButton(btnShards, "SHARDS: " .. (if State.ShardFinderEnabled then "ON" else "OFF"), State.ShardFinderEnabled)
+    styleToggleButton(btnSkins, "ALL SKINS: " .. (if State.SkinsEnabled then "ON" else "OFF"), State.SkinsEnabled)
+    styleToggleButton(btnSkinCycle, "SKIN: " .. skinPreset.Name, State.SkinsEnabled)
+    styleToggleButton(btnSky, "SKY: " .. (if State.SkyEnabled then "ON" else "OFF"), State.SkyEnabled)
+    styleToggleButton(btnSkyCycle, "SKY: " .. skyPreset.Name, State.SkyEnabled)
 
     statsLabel.Text = string.format(
-        "Enemies: %d   |   Aim: %s\nFOV: %.0fpx   |   Assist: %.0f/100\nLocked: %s",
+        "Enemies: %d | Shards: %d | Sky: %s\nFOV: %.0fpx   |   Assist: %.0f/100\nLocked: %s",
         lastEnemyCount,
-        if lastAimActive then "LOCKING" else "IDLE",
+        lastShardCount,
+        if State.SkyEnabled then skyPreset.Name else "OFF",
         State.FovRadiusPx,
         State.AimAssist,
         lastTargetName
@@ -726,6 +1399,41 @@ btnDummy.MouseButton1Click:Connect(function()
     refreshGuiVisuals()
 end)
 
+btnShards.MouseButton1Click:Connect(function()
+    State.ShardFinderEnabled = not State.ShardFinderEnabled
+    refreshGuiVisuals()
+end)
+
+btnSkins.MouseButton1Click:Connect(function()
+    State.SkinsEnabled = not State.SkinsEnabled
+    if not State.SkinsEnabled then
+        clearLocalSkins()
+    else
+        updateLocalGunSkins()
+    end
+    refreshGuiVisuals()
+end)
+
+btnSkinCycle.MouseButton1Click:Connect(function()
+    State.SkinIndex = (State.SkinIndex % #SKIN_PRESETS) + 1
+    State.SkinsEnabled = true
+    updateLocalGunSkins()
+    refreshGuiVisuals()
+end)
+
+btnSky.MouseButton1Click:Connect(function()
+    State.SkyEnabled = not State.SkyEnabled
+    updateSkyShader()
+    refreshGuiVisuals()
+end)
+
+btnSkyCycle.MouseButton1Click:Connect(function()
+    State.SkyIndex = (State.SkyIndex % #SKY_PRESETS) + 1
+    State.SkyEnabled = true
+    updateSkyShader()
+    refreshGuiVisuals()
+end)
+
 btnFovMinus.MouseButton1Click:Connect(function()
     State.FovRadiusPx = math.clamp(State.FovRadiusPx - State.FovStepPx, State.FovMinPx, State.FovMaxPx)
     refreshGuiVisuals()
@@ -762,7 +1470,7 @@ bubbleBtn.InputBegan:Connect(function(input: InputObject)
 end)
 
 bubbleBtn.InputChanged:Connect(function(input: InputObject)
-    if bubbleDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType.Touch) then
+    if bubbleDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
         local cur = Vector2.new(input.Position.X, input.Position.Y)
         local delta = cur - bubbleDragStart
         if delta.Magnitude >= 5.0 then
@@ -790,7 +1498,7 @@ local panelDragStart = Vector2.zero
 local panelStartPos = panelFrame.Position
 
 headerFrame.InputBegan:Connect(function(input: InputObject)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType.Touch then
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
         panelDragging = true
         panelDragStart = Vector2.new(input.Position.X, input.Position.Y)
         panelStartPos = panelFrame.Position
@@ -798,7 +1506,7 @@ headerFrame.InputBegan:Connect(function(input: InputObject)
 end)
 
 headerFrame.InputChanged:Connect(function(input: InputObject)
-    if panelDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType.Touch) then
+    if panelDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
         local cur = Vector2.new(input.Position.X, input.Position.Y)
         local delta = cur - panelDragStart
         panelFrame.Position = UDim2.fromOffset(panelStartPos.X.Offset + delta.X, panelStartPos.Y.Offset + delta.Y)
@@ -811,6 +1519,7 @@ headerFrame.InputEnded:Connect(function(input: InputObject)
     end
 end)
 
+updateSkyShader()
 refreshGuiVisuals()
 
 local function extractValidModel(model: Model, key: string, name: string, isDummy: boolean, isTeammate: boolean): TargetEntry?
@@ -838,8 +1547,50 @@ local function extractValidModel(model: Model, key: string, name: string, isDumm
     }
 end
 
+local function isCharacterDescendant(inst: Instance): boolean
+    local cur: Instance? = inst
+    while cur ~= nil and cur ~= Workspace do
+        if cur:IsA("Model") and cur:FindFirstChildOfClass("Humanoid") ~= nil then
+            return true
+        end
+        cur = cur.Parent
+    end
+    return false
+end
+
+local function matchesShardName(name: string): boolean
+    local lower = string.lower(name)
+    return string.find(lower, "shard", 1, true) ~= nil
+        or string.find(lower, "crystal", 1, true) ~= nil
+        or string.find(lower, "gem", 1, true) ~= nil
+        or string.find(lower, "fragment", 1, true) ~= nil
+        or string.find(lower, "orb", 1, true) ~= nil
+end
+
+local function hasPickupCue(inst: Instance): boolean
+    if inst:FindFirstChildWhichIsA("ParticleEmitter", true) ~= nil
+        or inst:FindFirstChildWhichIsA("PointLight", true) ~= nil
+        or inst:FindFirstChildWhichIsA("ClickDetector", true) ~= nil
+        or inst:FindFirstChildWhichIsA("ProximityPrompt", true) ~= nil
+    then
+        return true
+    end
+    return false
+end
+
+local function findPrimaryBasePart(inst: Instance): BasePart?
+    if inst:IsA("BasePart") then
+        return inst
+    end
+    if inst:IsA("Model") and inst.PrimaryPart ~= nil then
+        return inst.PrimaryPart
+    end
+    return inst:FindFirstChildWhichIsA("BasePart", true)
+end
+
 local playerNameSet: { [string]: boolean } = {}
 local cachedTargets: { TargetEntry } = {}
+local cachedShards: { ShardEntry } = {}
 local lastScanClock = 0.0
 local SCAN_INTERVAL_SEC = 0.25
 
@@ -871,6 +1622,38 @@ local function scanTargets(): { TargetEntry }
                 local entry = extractValidModel(child, "npc_" .. child:GetDebugId(), child.Name, true, false)
                 if entry ~= nil then
                     table.insert(out, entry)
+                end
+            end
+        end
+    end
+
+    return out
+end
+
+local function scanShards(): { ShardEntry }
+    if not State.ShardFinderEnabled then
+        return {}
+    end
+
+    local out: { ShardEntry } = {}
+    local seenParts: { [BasePart]: boolean } = {}
+
+    for _, desc in ipairs(Workspace:GetDescendants()) do
+        if (desc:IsA("Model") or desc:IsA("BasePart") or desc:IsA("Folder")) and matchesShardName(desc.Name) then
+            if isCharacterDescendant(desc) then
+                continue
+            end
+            local part = findPrimaryBasePart(desc)
+            if part ~= nil and part:IsDescendantOf(Workspace) and not seenParts[part] then
+                if part.Transparency < 0.98 or hasPickupCue(desc) then
+                    seenParts[part] = true
+                    local targetInst: Instance = if desc:IsA("Model") then desc else part
+                    table.insert(out, {
+                        Key = "shd_" .. targetInst:GetDebugId(),
+                        Name = desc.Name,
+                        TargetInstance = targetInst,
+                        Part = part,
+                    })
                 end
             end
         end
@@ -931,6 +1714,9 @@ local function hasClearLineOfSight(camPos: Vector3, entry: TargetEntry, aimPos: 
     end
     for _, hl in pairs(bodyHighlights) do
         table.insert(ignoreList, hl)
+    end
+    for _, shl in pairs(shardHighlights) do
+        table.insert(ignoreList, shl)
     end
 
     return rayClearToPoint(camPos, aimPos, ignoreList)
@@ -1024,7 +1810,14 @@ envTable.PuffHubUnload = function()
         destroyEspVisual(v)
         visuals[k] = nil
     end
+    for k, v in pairs(shardVisuals) do
+        destroyShardVisual(v)
+        shardVisuals[k] = nil
+    end
     clearBodyHighlights()
+    clearShardHighlights()
+    clearLocalSkins()
+    clearSkyShader()
     safeRemove(fovRing)
     pcall(function()
         screenGui:Destroy()
@@ -1041,6 +1834,7 @@ RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value +
         safeSet(fovRing, "Visible", false)
         lastTargetName = "None"
         lastEnemyCount = 0
+        lastShardCount = 0
         lastAimActive = false
         refreshGuiVisuals()
         return
@@ -1050,6 +1844,11 @@ RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value +
     if now - lastScanClock >= SCAN_INTERVAL_SEC then
         lastScanClock = now
         cachedTargets = scanTargets()
+        cachedShards = scanShards()
+    end
+
+    if State.SkinsEnabled then
+        updateLocalGunSkins()
     end
 
     local vp = camera.ViewportSize
@@ -1071,10 +1870,12 @@ RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value +
 
     local activeKeys: { [string]: boolean } = {}
     local activeHighlightKeys: { [string]: boolean } = {}
+    local activeShardKeys: { [string]: boolean } = {}
     local bestAimPos: Vector3? = nil
     local bestAimName = "None"
     local bestFovDist = State.FovRadiusPx
     local enemyCount = 0
+    local shardCount = 0
 
     for _, entry in ipairs(cachedTargets) do
         if entry.Humanoid.Health <= 0 or not entry.Model:IsDescendantOf(Workspace) then
@@ -1161,6 +1962,45 @@ RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value +
         end
     end
 
+    -- Render Shard Finder highlights & ESP markers
+    if State.ShardFinderEnabled then
+        for _, shard in ipairs(cachedShards) do
+            if not shard.Part:IsDescendantOf(Workspace) then
+                continue
+            end
+            if shard.Part.Transparency >= 0.98 and not hasPickupCue(shard.Part) then
+                continue
+            end
+
+            activeShardKeys[shard.Key] = true
+            shardCount += 1
+            syncShardHighlight(shard.Key, shard.TargetInstance, true)
+
+            local sVis = ensureShardVisual(shard.Key)
+            local pos2D = projectScreen(camera, shard.Part.Position)
+            if sVis ~= nil and pos2D ~= nil then
+                local distStuds = (shard.Part.Position - localOrigin).Magnitude
+                local boxSz = math.clamp(420.0 / math.max(8.0, distStuds), 10.0, 28.0)
+
+                safeSet(sVis.Box, "Position", Vector2.new(pos2D.X - boxSz * 0.5, pos2D.Y - boxSz * 0.5))
+                safeSet(sVis.Box, "Size", Vector2.new(boxSz, boxSz))
+                safeSet(sVis.Box, "Visible", true)
+
+                safeSet(sVis.Line, "Visible", State.LinesEnabled)
+                if State.LinesEnabled then
+                    safeSet(sVis.Line, "From", Vector2.new(center.X, vp.Y))
+                    safeSet(sVis.Line, "To", pos2D)
+                end
+
+                safeSet(sVis.Label, "Text", string.format("SHARD (%s) [%.0f]", shard.Name, distStuds))
+                safeSet(sVis.Label, "Position", Vector2.new(pos2D.X, pos2D.Y - boxSz * 0.5 - 15.0))
+                safeSet(sVis.Label, "Visible", true)
+            elseif sVis ~= nil then
+                hideShardVisual(sVis)
+            end
+        end
+    end
+
     for k, v in pairs(visuals) do
         if not activeKeys[k] then
             hideEspVisual(v)
@@ -1176,6 +2016,21 @@ RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value +
         end
     end
 
+    for k, v in pairs(shardVisuals) do
+        if not activeShardKeys[k] then
+            hideShardVisual(v)
+        end
+    end
+
+    for k, hl in pairs(shardHighlights) do
+        if not activeShardKeys[k] or not State.ShardFinderEnabled then
+            pcall(function()
+                hl:Destroy()
+            end)
+            shardHighlights[k] = nil
+        end
+    end
+
     local aimHeld = isAimInputHeld()
     local locking = State.AimbotEnabled and State.AimAssist > 0.0 and bestAimPos ~= nil and aimHeld
     if locking and bestAimPos ~= nil then
@@ -1184,6 +2039,7 @@ RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value +
 
     lastTargetName = bestAimName
     lastEnemyCount = enemyCount
+    lastShardCount = shardCount
     lastAimActive = locking
     refreshGuiVisuals()
 end)
