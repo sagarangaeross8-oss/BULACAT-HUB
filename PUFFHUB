@@ -1,5 +1,5 @@
 --!strict
--- PUFFHUB // RIVALS: Full Uncut Script — FPS Booster + Draggable FOV & Assist Sliders + Stronger No-Wall Aimbot + Local Weapon Skins + Smooth Sky + Shard Finder.
+-- PUFFHUB // RIVALS: Full Uncut Script — Gun Skins (Replaced Sky) + Local Effects/Sound + FPS Booster + FOV/Assist Sliders + Close & Long Range Aimbot.
 
 if not game:IsLoaded() then
     game.Loaded:Wait()
@@ -11,6 +11,7 @@ local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 local Lighting = game:GetService("Lighting")
 local CoreGui = game:GetService("CoreGui")
+local SoundService = game:GetService("SoundService")
 
 local RENDER_BIND_NAME = "PuffHubRivalsStableLoop"
 local DISCORD_INVITE = "https://discord.gg/qaXwwMSMka"
@@ -95,36 +96,66 @@ type SkinPreset = {
     PrimaryColor: Color3,
     AccentColor: Color3,
     Material: Enum.Material,
-}
-
-type SkyPreset = {
-    Name: string,
-    ClockTime: number,
-    Brightness: number,
-    Ambient: Color3,
-    OutdoorAmbient: Color3,
-    AtmoColor: Color3,
-    AtmoDecay: Color3,
-    AtmoDensity: number,
-    CcTint: Color3,
-    Contrast: number,
-    Saturation: number,
+    SparkleColor: Color3,
+    LightBrightness: number,
+    Pitch: number,
 }
 
 local SKIN_PRESETS: { SkinPreset } = {
-    { Name = "KRAKEN", PrimaryColor = Color3.fromRGB(14, 150, 178), AccentColor = Color3.fromRGB(115, 250, 255), Material = Enum.Material.ForceField },
-    { Name = "HYPER", PrimaryColor = Color3.fromRGB(220, 42, 128), AccentColor = Color3.fromRGB(95, 225, 255), Material = Enum.Material.Neon },
-    { Name = "GALAXY", PrimaryColor = Color3.fromRGB(92, 36, 210), AccentColor = Color3.fromRGB(178, 110, 255), Material = Enum.Material.Neon },
-    { Name = "MAGMA", PrimaryColor = Color3.fromRGB(220, 48, 24), AccentColor = Color3.fromRGB(255, 185, 45), Material = Enum.Material.Neon },
-    { Name = "GOLD", PrimaryColor = Color3.fromRGB(245, 196, 52), AccentColor = Color3.fromRGB(255, 248, 190), Material = Enum.Material.Metal },
-    { Name = "GLORIOUS", PrimaryColor = Color3.fromRGB(48, 205, 96), AccentColor = Color3.fromRGB(210, 255, 160), Material = Enum.Material.Neon },
-}
-
-local SKY_PRESETS: { SkyPreset } = {
-    { Name = "VIOLET", ClockTime = 20.5, Brightness = 2.1, Ambient = Color3.fromRGB(68, 34, 128), OutdoorAmbient = Color3.fromRGB(112, 56, 196), AtmoColor = Color3.fromRGB(128, 64, 224), AtmoDecay = Color3.fromRGB(48, 20, 96), AtmoDensity = 0.24, CcTint = Color3.fromRGB(226, 198, 255), Contrast = 0.08, Saturation = 0.20 },
-    { Name = "NAVY BLUE", ClockTime = 22.0, Brightness = 1.9, Ambient = Color3.fromRGB(18, 36, 86), OutdoorAmbient = Color3.fromRGB(28, 64, 148), AtmoColor = Color3.fromRGB(26, 62, 152), AtmoDecay = Color3.fromRGB(10, 22, 58), AtmoDensity = 0.26, CcTint = Color3.fromRGB(194, 220, 255), Contrast = 0.10, Saturation = 0.16 },
-    { Name = "NEON DUSK", ClockTime = 18.4, Brightness = 2.2, Ambient = Color3.fromRGB(88, 32, 92), OutdoorAmbient = Color3.fromRGB(168, 68, 146), AtmoColor = Color3.fromRGB(186, 74, 168), AtmoDecay = Color3.fromRGB(54, 22, 82), AtmoDensity = 0.20, CcTint = Color3.fromRGB(255, 204, 240), Contrast = 0.06, Saturation = 0.22 },
-    { Name = "MIDNIGHT", ClockTime = 0.0, Brightness = 1.5, Ambient = Color3.fromRGB(14, 22, 46), OutdoorAmbient = Color3.fromRGB(22, 38, 78), AtmoColor = Color3.fromRGB(18, 32, 74), AtmoDecay = Color3.fromRGB(8, 14, 34), AtmoDensity = 0.28, CcTint = Color3.fromRGB(180, 206, 245), Contrast = 0.12, Saturation = 0.10 },
+    {
+        Name = "KRAKEN",
+        PrimaryColor = Color3.fromRGB(14, 150, 178),
+        AccentColor = Color3.fromRGB(115, 250, 255),
+        Material = Enum.Material.ForceField,
+        SparkleColor = Color3.fromRGB(95, 245, 255),
+        LightBrightness = 1.6,
+        Pitch = 1.05,
+    },
+    {
+        Name = "HYPER",
+        PrimaryColor = Color3.fromRGB(220, 42, 128),
+        AccentColor = Color3.fromRGB(95, 225, 255),
+        Material = Enum.Material.Neon,
+        SparkleColor = Color3.fromRGB(255, 88, 178),
+        LightBrightness = 2.0,
+        Pitch = 1.15,
+    },
+    {
+        Name = "GALAXY",
+        PrimaryColor = Color3.fromRGB(92, 36, 210),
+        AccentColor = Color3.fromRGB(178, 110, 255),
+        Material = Enum.Material.Neon,
+        SparkleColor = Color3.fromRGB(185, 120, 255),
+        LightBrightness = 1.8,
+        Pitch = 0.92,
+    },
+    {
+        Name = "MAGMA",
+        PrimaryColor = Color3.fromRGB(220, 48, 24),
+        AccentColor = Color3.fromRGB(255, 185, 45),
+        Material = Enum.Material.Neon,
+        SparkleColor = Color3.fromRGB(255, 145, 36),
+        LightBrightness = 2.1,
+        Pitch = 0.88,
+    },
+    {
+        Name = "GOLD",
+        PrimaryColor = Color3.fromRGB(245, 196, 52),
+        AccentColor = Color3.fromRGB(255, 248, 190),
+        Material = Enum.Material.Metal,
+        SparkleColor = Color3.fromRGB(255, 232, 115),
+        LightBrightness = 1.3,
+        Pitch = 1.10,
+    },
+    {
+        Name = "GLORIOUS",
+        PrimaryColor = Color3.fromRGB(48, 205, 96),
+        AccentColor = Color3.fromRGB(210, 255, 160),
+        Material = Enum.Material.Neon,
+        SparkleColor = Color3.fromRGB(120, 255, 145),
+        LightBrightness = 1.7,
+        Pitch = 1.08,
+    },
 }
 
 local State = {
@@ -136,21 +167,19 @@ local State = {
     ShardFinderEnabled = true,
     SkinsEnabled = true,
     SkinIndex = 1,
-    SkyEnabled = true,
-    SkyIndex = 1,
+    SkinFxEnabled = true,
     CornerBoxes = true,
     HealthBarEnabled = true,
     FovCircleEnabled = true,
     AimbotEnabled = true,
-    AimHoldToggle = true,
     AimHeadBone = true,
     IncludeDummies = true,
 
-    FovRadiusPx = 175.0,
+    FovRadiusPx = 185.0,
     FovMinPx = 0.0,
     FovMaxPx = 500.0,
 
-    AimAssist = 85.0,
+    AimAssist = 88.0,
     AssistMin = 0.0,
     AssistMax = 100.0,
 
@@ -194,25 +223,16 @@ type OriginalPartStyle = {
     Material: Enum.Material,
 }
 
-type OriginalLightingState = {
-    ClockTime: number,
-    Brightness: number,
-    Ambient: Color3,
-    OutdoorAmbient: Color3,
-    GlobalShadows: boolean,
-}
-
 local visuals: { [string]: EspVisual } = {}
 local bodyHighlights: { [string]: Highlight } = {}
 local shardVisuals: { [string]: ShardVisual } = {}
 local shardHighlights: { [string]: Highlight } = {}
 local skinnedParts: { [BasePart]: OriginalPartStyle } = {}
+local addedSkinEffects: { Instance } = {}
 local disabledEffects: { [Instance]: boolean } = {}
 local hiddenLockGuis: { [GuiObject]: boolean } = {}
 
-local origLighting: OriginalLightingState? = nil
-local puffAtmo: Atmosphere? = nil
-local puffCc: ColorCorrectionEffect? = nil
+local origGlobalShadows: boolean? = nil
 local lastSkinSignature = ""
 local lastSkinScanClock = 0.0
 local lastFpsOptimizeClock = 0.0
@@ -231,29 +251,36 @@ local function getActiveSkin(): SkinPreset
     return SKIN_PRESETS[math.clamp(State.SkinIndex, 1, #SKIN_PRESETS)]
 end
 
-local function getActiveSky(): SkyPreset
-    return SKY_PRESETS[math.clamp(State.SkyIndex, 1, #SKY_PRESETS)]
-end
-
-local function ensureOriginalLighting()
-    if origLighting == nil then
-        origLighting = {
-            ClockTime = Lighting.ClockTime,
-            Brightness = Lighting.Brightness,
-            Ambient = Lighting.Ambient,
-            OutdoorAmbient = Lighting.OutdoorAmbient,
-            GlobalShadows = Lighting.GlobalShadows,
-        }
+local function playLocalSkinTone(pitch: number)
+    if not State.SkinFxEnabled then
+        return
     end
+    pcall(function()
+        local snd = Instance.new("Sound")
+        snd.Name = "PuffHubSkinEquipTone"
+        snd.SoundId = "rbxassetid://9118823104"
+        snd.Volume = 0.22
+        snd.PlaybackSpeed = pitch
+        snd.Parent = SoundService
+        snd:Play()
+        task.delay(1.2, function()
+            pcall(function()
+                snd:Destroy()
+            end)
+        end)
+    end)
 end
 
--- FPS Booster: cuts heavy lighting shadows and disables extra effects in Workspace
+-- FPS Booster: cuts heavy global shadows and disables extra effects in Workspace
 local function applyFpsBooster(force: boolean)
-    ensureOriginalLighting()
+    if origGlobalShadows == nil then
+        origGlobalShadows = Lighting.GlobalShadows
+    end
+
     if not State.FpsBoostEnabled then
         pcall(function()
-            if origLighting ~= nil then
-                Lighting.GlobalShadows = origLighting.GlobalShadows
+            if origGlobalShadows ~= nil then
+                Lighting.GlobalShadows = origGlobalShadows
             end
         end)
         for inst, _ in pairs(disabledEffects) do
@@ -300,79 +327,6 @@ local function applyFpsBooster(force: boolean)
     end
 end
 
-local function clearSkyShader()
-    if origLighting ~= nil then
-        local saved = origLighting
-        pcall(function()
-            Lighting.ClockTime = saved.ClockTime
-            Lighting.Brightness = saved.Brightness
-            Lighting.Ambient = saved.Ambient
-            Lighting.OutdoorAmbient = saved.OutdoorAmbient
-            Lighting.GlobalShadows = saved.GlobalShadows
-        end)
-    end
-    if puffAtmo ~= nil then
-        pcall(function() puffAtmo:Destroy() end)
-        puffAtmo = nil
-    end
-    if puffCc ~= nil then
-        pcall(function() puffCc:Destroy() end)
-        puffCc = nil
-    end
-end
-
-local function stepSmoothSky(dt: number)
-    if not State.SkyEnabled then
-        if puffAtmo ~= nil or puffCc ~= nil then
-            clearSkyShader()
-        end
-        return
-    end
-
-    ensureOriginalLighting()
-    local preset = getActiveSky()
-    local alpha = math.clamp(dt * 6.0, 0.03, 0.40)
-
-    if puffAtmo == nil or puffAtmo.Parent ~= Lighting then
-        local a = Instance.new("Atmosphere")
-        a.Name = "PuffHubSmoothAtmo"
-        a.Density = 0.0
-        a.Haze = 1.0
-        a.Glare = 0.15
-        a.Parent = Lighting
-        puffAtmo = a
-    end
-
-    if puffCc == nil or puffCc.Parent ~= Lighting then
-        local cc = Instance.new("ColorCorrectionEffect")
-        cc.Name = "PuffHubSmoothCc"
-        cc.TintColor = Color3.fromRGB(255, 255, 255)
-        cc.Contrast = 0.0
-        cc.Saturation = 0.0
-        cc.Parent = Lighting
-        puffCc = cc
-    end
-
-    pcall(function()
-        Lighting.ClockTime = Lighting.ClockTime + (preset.ClockTime - Lighting.ClockTime) * alpha
-        Lighting.Brightness = Lighting.Brightness + (preset.Brightness - Lighting.Brightness) * alpha
-        Lighting.Ambient = Lighting.Ambient:Lerp(preset.Ambient, alpha)
-        Lighting.OutdoorAmbient = Lighting.OutdoorAmbient:Lerp(preset.OutdoorAmbient, alpha)
-
-        if puffAtmo ~= nil then
-            puffAtmo.Density = puffAtmo.Density + (preset.AtmoDensity - puffAtmo.Density) * alpha
-            puffAtmo.Color = puffAtmo.Color:Lerp(preset.AtmoColor, alpha)
-            puffAtmo.Decay = puffAtmo.Decay:Lerp(preset.AtmoDecay, alpha)
-        end
-
-        if puffCc ~= nil then
-            puffCc.TintColor = puffCc.TintColor:Lerp(preset.CcTint, alpha)
-            puffCc.Contrast = puffCc.Contrast + (preset.Contrast - puffCc.Contrast) * alpha
-            puffCc.Saturation = puffCc.Saturation + (preset.Saturation - puffCc.Saturation) * alpha
-        end
-    end)
-end
-
 local function isBodyOrAccessoryPart(part: BasePart): boolean
     if BODY_PART_NAMES[part.Name] then
         return true
@@ -395,6 +349,15 @@ local function isBodyOrAccessoryPart(part: BasePart): boolean
     return false
 end
 
+local function clearSkinEffects()
+    for _, fx in ipairs(addedSkinEffects) do
+        pcall(function()
+            fx:Destroy()
+        end)
+    end
+    table.clear(addedSkinEffects)
+end
+
 local function clearHiddenLockGuis()
     for guiObj, _ in pairs(hiddenLockGuis) do
         pcall(function()
@@ -406,6 +369,7 @@ local function clearHiddenLockGuis()
     end
 end
 
+-- Local-only visual cleanup of lock icons in PlayerGui
 local function hideLocalLockBadges()
     local pg = localPlayer:FindFirstChild("PlayerGui")
     if pg == nil then
@@ -434,8 +398,37 @@ local function clearLocalSkins()
         end)
         skinnedParts[part] = nil
     end
+    clearSkinEffects()
     clearHiddenLockGuis()
     lastSkinSignature = ""
+end
+
+local function attachWeaponFx(part: BasePart, preset: SkinPreset)
+    if not State.SkinFxEnabled then
+        return
+    end
+    local lower = string.lower(part.Name)
+    if string.find(lower, "handle", 1, true) ~= nil
+        or string.find(lower, "receiver", 1, true) ~= nil
+        or string.find(lower, "barrel", 1, true) ~= nil
+        or string.find(lower, "blade", 1, true) ~= nil
+    then
+        pcall(function()
+            local light = Instance.new("PointLight")
+            light.Name = "PuffHubSkinLight"
+            light.Color = preset.SparkleColor
+            light.Brightness = preset.LightBrightness
+            light.Range = 5
+            light.Parent = part
+            table.insert(addedSkinEffects, light)
+
+            local sp = Instance.new("Sparkles")
+            sp.Name = "PuffHubSkinSparkles"
+            sp.SparkleColor = preset.SparkleColor
+            sp.Parent = part
+            table.insert(addedSkinEffects, sp)
+        end)
+    end
 end
 
 local function styleContainer(container: Instance, preset: SkinPreset, activeParts: { [BasePart]: boolean })
@@ -461,13 +454,14 @@ local function styleContainer(container: Instance, preset: SkinPreset, activePar
                 desc.Color = if isAccent then preset.AccentColor else preset.PrimaryColor
                 desc.Material = preset.Material
             end)
+            attachWeaponFx(desc, preset)
         end
     end
 end
 
 local function updateLocalGunSkins(force: boolean)
     if not State.SkinsEnabled then
-        if next(skinnedParts) ~= nil or next(hiddenLockGuis) ~= nil then
+        if next(skinnedParts) ~= nil or next(hiddenLockGuis) ~= nil or #addedSkinEffects > 0 then
             clearLocalSkins()
         end
         return
@@ -487,7 +481,7 @@ local function updateLocalGunSkins(force: boolean)
 
     local bpCount = if backpack ~= nil then #backpack:GetChildren() else 0
     local camCount = if cam ~= nil then #cam:GetChildren() else 0
-    local sig = string.format("%d|%s|%d|%d", State.SkinIndex, equippedName, bpCount, camCount)
+    local sig = string.format("%d|%s|%d|%d|%s", State.SkinIndex, equippedName, bpCount, camCount, tostring(State.SkinFxEnabled))
 
     if not force and sig == lastSkinSignature and (now - lastSkinScanClock) < 1.5 then
         return
@@ -495,6 +489,10 @@ local function updateLocalGunSkins(force: boolean)
 
     lastSkinSignature = sig
     lastSkinScanClock = now
+
+    if force then
+        clearSkinEffects()
+    end
 
     local preset = getActiveSkin()
     local activeParts: { [BasePart]: boolean } = {}
@@ -758,7 +756,7 @@ local function isTeammatePlayer(other: Player, totalPlayersInServer: number): bo
     return false
 end
 
--- Compact GUI with Draggable Slider Lines for FOV (0-500) and Aim Assist (0-100)
+-- Compact GUI (Sky removed, Gun Skins added, Draggable FOV & Aim Assist Sliders)
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "PuffHubRivalsGui"
 screenGui.ResetOnSpawn = false
@@ -871,7 +869,7 @@ statsLabel.TextXAlignment = Enum.TextXAlignment.Left
 statsLabel.TextYAlignment = Enum.TextYAlignment.Center
 statsLabel.Font = Enum.Font.GothamMedium
 statsLabel.TextSize = 11
-statsLabel.Text = "Enemies: 0 | Shards: 0 | Sky: VIOLET\nFOV: 175 | Assist: 85/100 | Target: None"
+statsLabel.Text = "Enemies: 0 | Shards: 0 | Skin: KRAKEN\nFOV: 185 | Assist: 88/100 | Target: None"
 statsLabel.Parent = panelFrame
 
 local statsCorner = Instance.new("UICorner")
@@ -1050,9 +1048,9 @@ local btnShards = createGridButton("SHARDS: ON", 8, 132, 142, 24)
 local btnSkins = createGridButton("SKINS: ON", 158, 132, 142, 24)
 
 local btnSkinCycle = createGridButton("SKIN: KRAKEN", 8, 160, 142, 24)
-local btnSkyCycle = createGridButton("SKY: VIOLET", 158, 160, 142, 24)
+local btnSkinFx = createGridButton("SKIN FX: ON", 158, 160, 142, 24)
 
-local btnSky = createGridButton("SKY FX: ON", 8, 188, 142, 24)
+local btnTeam = createGridButton("TEAM DET: ON", 8, 188, 142, 24)
 local btnBone = createGridButton("BONE: HEAD", 158, 188, 142, 24)
 
 local fovSlider = createSliderLine("FOV LINE", 216, State.FovMinPx, State.FovMaxPx, function()
@@ -1067,7 +1065,7 @@ end, function(newVal: number)
     State.AimAssist = newVal
 end)
 
-local btnTeam = createGridButton("TEAM DET: ON", 8, 288, 142, 22)
+local btnDummies = createGridButton("DUMMIES: ON", 8, 288, 142, 22)
 local btnClosePanel = createGridButton("HIDE (TAP BUBBLE)", 158, 288, 142, 22)
 
 local fovRing = makeDrawing("Circle", {
@@ -1087,14 +1085,13 @@ local lastHudSignature = ""
 
 local function refreshGuiVisuals(force: boolean?)
     local skinPreset = getActiveSkin()
-    local skyPreset = getActiveSky()
     local hudSig = string.format(
         "%s|%s|%d|%d|%s|%.0f|%.0f|%s|%s|%s|%s|%s|%s|%s|%s|%s",
         tostring(State.MenuOpen),
         tostring(State.FpsBoostEnabled),
         lastEnemyCount,
         lastShardCount,
-        if State.SkyEnabled then skyPreset.Name else "OFF",
+        skinPreset.Name,
         State.FovRadiusPx,
         State.AimAssist,
         lastTargetName,
@@ -1104,7 +1101,7 @@ local function refreshGuiVisuals(force: boolean?)
         tostring(State.TeamDetectorEnabled),
         tostring(State.ShardFinderEnabled),
         tostring(State.SkinsEnabled),
-        skinPreset.Name,
+        tostring(State.SkinFxEnabled),
         tostring(State.AimHeadBone)
     )
 
@@ -1127,19 +1124,19 @@ local function refreshGuiVisuals(force: boolean?)
     styleToggleButton(btnShards, "SHARDS: " .. (if State.ShardFinderEnabled then "ON" else "OFF"), State.ShardFinderEnabled)
     styleToggleButton(btnSkins, "SKINS: " .. (if State.SkinsEnabled then "ON" else "OFF"), State.SkinsEnabled)
     styleToggleButton(btnSkinCycle, "SKIN: " .. skinPreset.Name, State.SkinsEnabled)
-    styleToggleButton(btnSkyCycle, "SKY: " .. skyPreset.Name, State.SkyEnabled)
-    styleToggleButton(btnSky, "SKY FX: " .. (if State.SkyEnabled then "ON" else "OFF"), State.SkyEnabled)
-    styleToggleButton(btnBone, "BONE: " .. (if State.AimHeadBone then "HEAD" else "BODY"), State.AimHeadBone)
+    styleToggleButton(btnSkinFx, "SKIN FX: " .. (if State.SkinFxEnabled then "ON" else "OFF"), State.SkinFxEnabled)
     styleToggleButton(btnTeam, "TEAM DET: " .. (if State.TeamDetectorEnabled then "ON" else "OFF"), State.TeamDetectorEnabled)
+    styleToggleButton(btnBone, "BONE: " .. (if State.AimHeadBone then "HEAD" else "BODY"), State.AimHeadBone)
+    styleToggleButton(btnDummies, "DUMMIES: " .. (if State.IncludeDummies then "ON" else "OFF"), State.IncludeDummies)
 
     fovSlider.Refresh()
     assistSlider.Refresh()
 
     statsLabel.Text = string.format(
-        "Enemies: %d | Shards: %d | Sky: %s\nFOV: %.0f | Assist: %.0f/100 | Target: %s",
+        "Enemies: %d | Shards: %d | Skin: %s\nFOV: %.0f | Assist: %.0f/100 | Target: %s",
         lastEnemyCount,
         lastShardCount,
-        if State.SkyEnabled then skyPreset.Name else "OFF",
+        skinPreset.Name,
         State.FovRadiusPx,
         State.AimAssist,
         lastTargetName
@@ -1185,6 +1182,11 @@ btnBone.MouseButton1Click:Connect(function()
     refreshGuiVisuals(true)
 end)
 
+btnDummies.MouseButton1Click:Connect(function()
+    State.IncludeDummies = not State.IncludeDummies
+    refreshGuiVisuals(true)
+end)
+
 btnShards.MouseButton1Click:Connect(function()
     State.ShardFinderEnabled = not State.ShardFinderEnabled
     refreshGuiVisuals(true)
@@ -1193,27 +1195,27 @@ end)
 btnSkins.MouseButton1Click:Connect(function()
     State.SkinsEnabled = not State.SkinsEnabled
     updateLocalGunSkins(true)
+    if State.SkinsEnabled then
+        playLocalSkinTone(getActiveSkin().Pitch)
+    end
     refreshGuiVisuals(true)
 end)
 
 btnSkinCycle.MouseButton1Click:Connect(function()
     State.SkinIndex = (State.SkinIndex % #SKIN_PRESETS) + 1
     State.SkinsEnabled = true
+    local preset = getActiveSkin()
     updateLocalGunSkins(true)
+    playLocalSkinTone(preset.Pitch)
     refreshGuiVisuals(true)
 end)
 
-btnSky.MouseButton1Click:Connect(function()
-    State.SkyEnabled = not State.SkyEnabled
-    if not State.SkyEnabled then
-        clearSkyShader()
+btnSkinFx.MouseButton1Click:Connect(function()
+    State.SkinFxEnabled = not State.SkinFxEnabled
+    updateLocalGunSkins(true)
+    if State.SkinFxEnabled then
+        playLocalSkinTone(getActiveSkin().Pitch)
     end
-    refreshGuiVisuals(true)
-end)
-
-btnSkyCycle.MouseButton1Click:Connect(function()
-    State.SkyIndex = (State.SkyIndex % #SKY_PRESETS) + 1
-    State.SkyEnabled = true
     refreshGuiVisuals(true)
 end)
 
@@ -1488,7 +1490,7 @@ local function renderCornerBox(corners: { any }, left: number, top: number, w: n
     end
 end
 
--- Stronger 0-100 aim assist with close-range safety
+-- Tuned for both close-range tracking and long-range precision
 local function applyAimAssist(camera: Camera, targetWorldPos: Vector3)
     local assistPct = math.clamp(State.AimAssist, State.AssistMin, State.AssistMax)
     if assistPct <= 0.0 then
@@ -1497,18 +1499,24 @@ local function applyAimAssist(camera: Camera, targetWorldPos: Vector3)
     local camPos = camera.CFrame.Position
     local toTarget = targetWorldPos - camPos
     local dist = toTarget.Magnitude
-    if dist < 2.2 then
+    if dist < 1.8 then
         return
     end
 
     local lookGoal = CFrame.lookAt(camPos, targetWorldPos)
-    local closeScale = if dist < 7.0 then math.clamp(dist / 7.0, 0.45, 1.0) else 1.0
-    local strength = math.clamp((assistPct / 100.0) * 1.35 * closeScale, 0.0, 1.0)
+    local rangeMultiplier = if dist < 12.0
+        then math.clamp(0.65 + (dist / 12.0) * 0.35, 0.65, 1.0)
+        elseif dist > 75.0
+        then math.clamp(1.15, 1.0, 1.25)
+        else 1.05
 
-    if assistPct >= 90.0 and dist >= 7.0 then
+    local rawAlpha = (assistPct / 100.0) * 1.45 * rangeMultiplier
+    local alpha = math.clamp(rawAlpha, 0.0, 1.0)
+
+    if assistPct >= 85.0 then
         camera.CFrame = lookGoal
     else
-        camera.CFrame = camera.CFrame:Lerp(lookGoal, strength)
+        camera.CFrame = camera.CFrame:Lerp(lookGoal, alpha)
     end
 end
 
@@ -1526,7 +1534,6 @@ envTable.PuffHubUnload = function()
     clearBodyHighlights()
     clearShardHighlights()
     clearLocalSkins()
-    clearSkyShader()
     State.FpsBoostEnabled = false
     applyFpsBooster(true)
     safeRemove(fovRing)
@@ -1535,8 +1542,7 @@ end
 
 pcall(function() RunService:UnbindFromRenderStep(RENDER_BIND_NAME) end)
 
-RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value + 1, function(dt: number)
-    stepSmoothSky(dt)
+RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value + 1, function(_dt: number)
     applyFpsBooster(false)
 
     local camera = Workspace.CurrentCamera
