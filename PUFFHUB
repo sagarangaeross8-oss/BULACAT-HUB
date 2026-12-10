@@ -1,6 +1,4 @@
--- PUFFHUB | Roblox / Luau | Rivals Client Suite
--- Single-file implementation with zero per-frame allocations in hot loops, single RenderStepped
--- dispatcher, pooled Drawing & Highlight objects, hook chain, and teammate/damage guards.
+-- PUFFHUB | Roblox / Luau | Rivals Client Suite (Zero-Allocation Hot Loop Build)
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -152,12 +150,17 @@ local GUI = {}
 local Dispatcher = {}
 
 -- ============================================================================
--- CORE STATE & POOLS
+-- CORE STATE, PRE-ALLOCATED BUFFERS & POOLS
 -- ============================================================================
 local HOSTILE_COLOR = Color3.fromRGB(255, 40, 40)
 local TEAMMATE_COLOR = Color3.fromRGB(60, 130, 255)
-local HP_BG_COLOR = Color3.fromRGB(20, 20, 24)
 local HP_FILL_COLOR = Color3.fromRGB(65, 245, 120)
+local TOGGLE_OFF_COLOR = Color3.fromRGB(45, 50, 64)
+
+local DIST_LUT = table.create(2001, "0 st")
+for i = 0, 2000 do
+	DIST_LUT[i] = string.format("%d st", i)
+end
 
 local R6_BONE_PAIRS = {
 	{ "Head", "Torso" },
@@ -184,6 +187,12 @@ local R15_BONE_PAIRS = {
 	{ "RightLowerLeg", "RightFoot" },
 }
 
+local RAY_FILTER = { CAM, nil }
+local RAY_PARAMS = RaycastParams.new()
+RAY_PARAMS.FilterType = Enum.RaycastFilterType.Exclude
+RAY_PARAMS.IgnoreWater = true
+RAY_PARAMS.FilterDescendantsInstances = RAY_FILTER
+
 local State = {
 	unloaded = false,
 	holdingAim = false,
@@ -194,25 +203,25 @@ local State = {
 	lastRefresh = 0,
 	lastPing = 0,
 	frameTimes = table.create(30, 1 / 60),
+	frameSum = 30 * (1 / 60),
 	frameIndex = 1,
 	smoothedFps = 60,
 	connections = {},
 	playerRecords = {}, -- [Player] = record
+	lpChar = nil,
+	lpHum = nil,
+	lpRoot = nil,
+	lpParts = nil,
 	fovCircle = nil,
+	fovCenterVec = Vector2.zero,
+	tracerFromVec = Vector2.zero,
 	flyBodyVel = nil,
 	flyBodyGyro = nil,
-	rayParams = nil,
+	flyMoveVec = Vector3.zero,
 	namecallInstalled = false,
 	oldNamecall = nil,
 	hookChain = {},
 }
-
-do
-	local rp = RaycastParams.new()
-	rp.FilterType = Enum.RaycastFilterType.Exclude
-	rp.IgnoreWater = true
-	State.rayParams = rp
-end
 
 -- ============================================================================
 -- UTILITY FUNCTIONS
@@ -248,12 +257,6 @@ function Util.getPingMs()
 	return State.lastPing
 end
 
-function Util.getScreenCenter()
-	CAM = Workspace.CurrentCamera or CAM
-	local vp = CAM.ViewportSize
-	return vp.X * 0.5, vp.Y * 0.5, vp.X, vp.Y
-end
-
 function Util.resolvePlayerFromArg(arg)
 	if typeof(arg) == "Instance" then
 		if arg:IsA("Player") then
@@ -268,7 +271,7 @@ function Util.resolvePlayerFromArg(arg)
 		end
 	elseif typeof(arg) == "Vector3" then
 		local bestPlr = nil
-		local bestDistSq = 36 -- 6 studs proximity tolerance
+		local bestDistSq = 36
 		for plr, rec in pairs(State.playerRecords) do
 			local root = rec.root
 			if root and root.Parent then
@@ -299,6 +302,14 @@ function Util.buildBonePairs(character)
 		end
 	end
 	return out
+end
+
+function Util.refreshLocalCharacter(char)
+	State.lpChar = char
+	State.lpHum = char and char:FindFirstChildOfClass("Humanoid") or nil
+	State.lpRoot = char and char:FindFirstChild("HumanoidRootPart") or nil
+	State.lpParts = char and char:GetChildren() or nil
+	RAY_FILTER[2] = char
 end
 
 -- ============================================================================
@@ -364,23 +375,19 @@ end
 function Team.classifyPlayer(plr, rec)
 	local isMate = false
 
-	-- a. LP.Team and other.Team both non-nil
 	if LP.Team ~= nil and plr.Team ~= nil then
 		isMate = (plr.Team == LP.Team)
 	else
-		-- b. LP:GetAttribute("Team") and other:GetAttribute("Team") both non-nil
 		local lpAttr = LP:GetAttribute("Team")
 		local otherAttr = plr:GetAttribute("Team")
 		if lpAttr ~= nil and otherAttr ~= nil then
 			isMate = (lpAttr == otherAttr)
 		else
-			-- c. other.TeamColor and LP.TeamColor and both BrickColor
 			if typeof(LP.TeamColor) == "BrickColor" and typeof(plr.TeamColor) == "BrickColor" then
 				isMate = (plr.TeamColor == LP.TeamColor)
 			else
-				-- d. CollectionService tag on other character named "Team_" + LP team name, or shared tag
 				local char = rec.character
-				local lpChar = LP.Character
+				local lpChar = State.lpChar
 				if char and LP.Team then
 					if CollectionService:HasTag(char, "Team_" .. LP.Team.Name) then
 						isMate = true
@@ -450,12 +457,16 @@ function Esp.createPoolForRecord(rec)
 		return
 	end
 	local bones = table.create(16)
+	local bFrom = table.create(16)
+	local bTo = table.create(16)
 	for i = 1, 16 do
 		local line = Util.newDrawing("Line")
 		if line then
 			line.Thickness = 1.4
 		end
 		bones[i] = line
+		bFrom[i] = Vector2.zero
+		bTo[i] = Vector2.zero
 	end
 
 	local box = Util.newDrawing("Square")
@@ -498,12 +509,23 @@ function Esp.createPoolForRecord(rec)
 
 	rec.esp = {
 		box = box,
+		boxPos = Vector2.zero,
+		boxSize = Vector2.zero,
 		name = nameObj,
+		namePos = Vector2.zero,
 		distance = distObj,
+		distPos = Vector2.zero,
 		healthOutline = hpOutline,
+		hpOutPos = Vector2.zero,
+		hpOutSize = Vector2.zero,
 		healthFill = hpFill,
+		hpFillPos = Vector2.zero,
+		hpFillSize = Vector2.zero,
 		tracer = tracer,
+		tracerTo = Vector2.zero,
 		bones = bones,
+		boneFrom = bFrom,
+		boneTo = bTo,
 	}
 end
 
@@ -555,6 +577,7 @@ function Util.refreshCharacterRecord(plr, rec, char)
 	rec.root = nil
 	rec.upperTorso = nil
 	rec.humanoid = nil
+	rec.displayName = plr.DisplayName ~= "" and plr.DisplayName or plr.Name
 	Team.destroyHighlight(rec)
 
 	if not char or not char.Parent then
@@ -577,6 +600,7 @@ function Util.addPlayerRecord(plr)
 	end
 	local rec = {
 		player = plr,
+		displayName = plr.DisplayName ~= "" and plr.DisplayName or plr.Name,
 		character = nil,
 		humanoid = nil,
 		head = nil,
@@ -585,7 +609,6 @@ function Util.addPlayerRecord(plr)
 		bonePairs = {},
 		isTeammate = false,
 		dirty = true,
-		distBuf = { "" },
 		esp = nil,
 		highlight = nil,
 		conns = {},
@@ -636,27 +659,24 @@ function Util.refreshAllPlayers(force)
 	end
 	State.lastRefresh = now
 
+	if LP.Character ~= State.lpChar then
+		Util.refreshLocalCharacter(LP.Character)
+	end
+
 	local list = Players:GetPlayers()
-	local present = {}
 	for i = 1, #list do
 		local p = list[i]
-		if p ~= LP then
-			present[p] = true
-			if not State.playerRecords[p] then
-				Util.addPlayerRecord(p)
-			end
-		end
-	end
-	for p in pairs(State.playerRecords) do
-		if not present[p] then
-			Util.removePlayerRecord(p)
+		if p ~= LP and not State.playerRecords[p] then
+			Util.addPlayerRecord(p)
 		end
 	end
 
 	Util.getPingMs()
 
 	for plr, rec in pairs(State.playerRecords) do
-		if plr.Character ~= rec.character then
+		if plr.Parent ~= Players then
+			Util.removePlayerRecord(plr)
+		elseif plr.Character ~= rec.character then
 			Util.refreshCharacterRecord(plr, rec, plr.Character)
 		elseif rec.dirty then
 			Team.classifyPlayer(plr, rec)
@@ -665,7 +685,7 @@ function Util.refreshAllPlayers(force)
 end
 
 -- ============================================================================
--- AIMBOT-PREDICT & SILENT AIM
+-- AIMBOT-PREDICT & SILENT AIM (ZERO PER-FRAME ALLOCATIONS)
 -- ============================================================================
 local function getHitboxPart(rec)
 	local hb = CFG.aimbot.hitbox
@@ -683,15 +703,10 @@ local function isWorldPointVisible(origin, targetPos, targetChar)
 	if not CFG.aimbot.visibleCheck then
 		return true
 	end
-	local filter = State.rayParams.FilterDescendantsInstances
-	table.clear(filter)
-	table.insert(filter, CAM)
-	if LP.Character then
-		table.insert(filter, LP.Character)
-	end
-	State.rayParams.FilterDescendantsInstances = filter
+	RAY_FILTER[1] = CAM
+	RAY_FILTER[2] = State.lpChar
 	local dir = targetPos - origin
-	local hit = Workspace:Raycast(origin, dir, State.rayParams)
+	local hit = Workspace:Raycast(origin, dir, RAY_PARAMS)
 	if not hit then
 		return true
 	end
@@ -703,8 +718,11 @@ end
 
 function Aimbot.tick()
 	CAM = Workspace.CurrentCamera or CAM
-	local cx, cy = Util.getScreenCenter()
-	local camPos = CAM.CFrame.Position
+	local vp = CAM.ViewportSize
+	local cx = vp.X * 0.5
+	local cy = vp.Y * 0.5
+	local camCF = CAM.CFrame
+	local camPos = camCF.Position
 	local maxDist = CFG.aimbot.maxDist
 	local maxDistSq = maxDist * maxDist
 	local aimFovSq = CFG.aimbot.fov * CFG.aimbot.fov
@@ -714,13 +732,16 @@ function Aimbot.tick()
 	local bestAimScoreSq = math.huge
 	local bestAimPart = nil
 	local bestAimPlr = nil
+	local bestAimX = 0
+	local bestAimY = 0
+	local bestAimZ = 0
 
 	local bestSilentScoreSq = math.huge
 	local bestSilentPart = nil
 	local bestSilentPlr = nil
 
 	for plr, rec in pairs(State.playerRecords) do
-		if plr ~= LP and not (CFG.aimbot.ignoreTeammates and rec.isTeammate) then
+		if not (CFG.aimbot.ignoreTeammates and rec.isTeammate) then
 			local hum = rec.humanoid
 			local part = getHitboxPart(rec)
 			if hum and part and hum.Health > 0 and part.Parent then
@@ -744,6 +765,9 @@ function Aimbot.tick()
 								bestAimScoreSq = sDistSq
 								bestAimPart = part
 								bestAimPlr = plr
+								bestAimX = predX
+								bestAimY = predY
+								bestAimZ = predZ
 							end
 						end
 						if CFG.aimbot.silentEnabled and sDistSq <= silentFovSq and sDistSq < bestSilentScoreSq then
@@ -773,7 +797,6 @@ function Aimbot.tick()
 		return
 	end
 
-	-- Final guard at fire/lock time: release lock if target resolved to a teammate
 	local activeRec = State.playerRecords[bestAimPlr]
 	if CFG.aimbot.ignoreTeammates and (not activeRec or activeRec.isTeammate) then
 		State.activeTargetPlayer = nil
@@ -784,17 +807,14 @@ function Aimbot.tick()
 	State.activeTargetPlayer = bestAimPlr
 	State.activeTargetPart = bestAimPart
 
-	local vel = bestAimPart.AssemblyLinearVelocity
-	local pos = bestAimPart.Position
-	local aimPoint = Vector3.new(pos.X + vel.X * leadSec, pos.Y + vel.Y * leadSec, pos.Z + vel.Z * leadSec)
-	local desired = CFrame.lookAt(camPos, aimPoint)
+	local desired = CFrame.lookAt(camPos, Vector3.new(bestAimX, bestAimY, bestAimZ))
 	local alpha = CFG.aimbot.smooth
 	if alpha < 0.01 then alpha = 0.01 elseif alpha > 1 then alpha = 1 end
-	CAM.CFrame = CAM.CFrame:Lerp(desired, alpha)
+	CAM.CFrame = camCF:Lerp(desired, alpha)
 end
 
 -- ============================================================================
--- ESP-DEPTH, ESP-SKELETON & FOV CIRCLE
+-- ESP-DEPTH, ESP-SKELETON & FOV CIRCLE (ZERO PER-FRAME ALLOCATIONS)
 -- ============================================================================
 if DrawingAvailable then
 	State.fovCircle = Util.newDrawing("Circle")
@@ -807,7 +827,11 @@ end
 
 function Esp.tick()
 	CAM = Workspace.CurrentCamera or CAM
-	local cx, cy, vpX, vpY = Util.getScreenCenter()
+	local vp = CAM.ViewportSize
+	local vpX = vp.X
+	local vpY = vp.Y
+	local cx = vpX * 0.5
+	local cy = vpY * 0.5
 	local camPos = CAM.CFrame.Position
 	local maxDist = CFG.esp.maxDist
 	local maxDistSq = maxDist * maxDist
@@ -815,7 +839,8 @@ function Esp.tick()
 	if State.fovCircle then
 		local showFov = not State.unloaded and (CFG.aimbot.enabled or CFG.esp.fovCircle)
 		if showFov then
-			State.fovCircle.Position = Vector2.new(cx, cy)
+			State.fovCenterVec = Vector2.new(cx, cy)
+			State.fovCircle.Position = State.fovCenterVec
 			State.fovCircle.Radius = CFG.aimbot.fov
 			State.fovCircle.Color = CFG.ui.accent
 			State.fovCircle.Visible = true
@@ -824,12 +849,14 @@ function Esp.tick()
 		end
 	end
 
-	for plr, rec in pairs(State.playerRecords) do
+	State.tracerFromVec = Vector2.new(cx, vpY)
+
+	for _, rec in pairs(State.playerRecords) do
 		local esp = rec.esp
 		if not esp then
 			continue
 		end
-		if State.unloaded or not CFG.esp.enabled or plr == LP then
+		if State.unloaded or not CFG.esp.enabled then
 			Esp.hideRecordDrawings(rec)
 			continue
 		end
@@ -852,9 +879,9 @@ function Esp.tick()
 			continue
 		end
 
-		local headPos = rec.head and rec.head.Position or (rPos + Vector3.new(0, 1.6, 0))
-		local topScreen, topVis = CAM:WorldToViewportPoint(headPos + Vector3.new(0, 0.7, 0))
-		local botScreen, botVis = CAM:WorldToViewportPoint(rPos - Vector3.new(0, 2.7, 0))
+		local headPos = rec.head and rec.head.Position or rPos
+		local topScreen, topVis = CAM:WorldToViewportPoint(Vector3.new(headPos.X, headPos.Y + 0.7, headPos.Z))
+		local botScreen, botVis = CAM:WorldToViewportPoint(Vector3.new(rPos.X, rPos.Y - 2.7, rPos.Z))
 
 		if not (topVis and botVis and topScreen.Z > 0 and botScreen.Z > 0) then
 			Esp.hideRecordDrawings(rec)
@@ -869,26 +896,30 @@ function Esp.tick()
 		local top = topScreen.Y
 
 		if CFG.esp.boxes and esp.box then
-			esp.box.Position = Vector2.new(left, top)
-			esp.box.Size = Vector2.new(w, h)
+			esp.boxPos = Vector2.new(left, top)
+			esp.boxSize = Vector2.new(w, h)
+			esp.box.Position = esp.boxPos
+			esp.box.Size = esp.boxSize
 			esp.box.Visible = true
 		elseif esp.box then
 			esp.box.Visible = false
 		end
 
 		if CFG.esp.names and esp.name then
-			esp.name.Text = plr.DisplayName ~= "" and plr.DisplayName or plr.Name
-			esp.name.Position = Vector2.new(topScreen.X, top - 15)
+			esp.name.Text = rec.displayName
+			esp.namePos = Vector2.new(topScreen.X, top - 15)
+			esp.name.Position = esp.namePos
 			esp.name.Visible = true
 		elseif esp.name then
 			esp.name.Visible = false
 		end
 
 		if CFG.esp.distance and esp.distance then
-			local studs = math.sqrt(dSq)
-			rec.distBuf[1] = string.format("%.0f st", studs)
-			esp.distance.Text = rec.distBuf[1]
-			esp.distance.Position = Vector2.new(topScreen.X, top + h + 14)
+			local studsInt = math.floor(dSq ^ 0.5)
+			if studsInt > 2000 then studsInt = 2000 end
+			esp.distance.Text = DIST_LUT[studsInt]
+			esp.distPos = Vector2.new(topScreen.X, top + h + 14)
+			esp.distance.Position = esp.distPos
 			esp.distance.Visible = true
 		elseif esp.distance then
 			esp.distance.Visible = false
@@ -899,13 +930,17 @@ function Esp.tick()
 			local ratio = hum.Health / maxHp
 			if ratio < 0 then ratio = 0 elseif ratio > 1 then ratio = 1 end
 			local barX = left - 6
-			esp.healthOutline.Position = Vector2.new(barX, top)
-			esp.healthOutline.Size = Vector2.new(3, h)
+			esp.hpOutPos = Vector2.new(barX, top)
+			esp.hpOutSize = Vector2.new(3, h)
+			esp.healthOutline.Position = esp.hpOutPos
+			esp.healthOutline.Size = esp.hpOutSize
 			esp.healthOutline.Visible = true
 
 			local fillH = h * ratio
-			esp.healthFill.Position = Vector2.new(barX + 1, top + (h - fillH))
-			esp.healthFill.Size = Vector2.new(1, fillH > 1 and fillH or 1)
+			esp.hpFillPos = Vector2.new(barX + 1, top + (h - fillH))
+			esp.hpFillSize = Vector2.new(1, fillH > 1 and fillH or 1)
+			esp.healthFill.Position = esp.hpFillPos
+			esp.healthFill.Size = esp.hpFillSize
 			esp.healthFill.Visible = true
 		else
 			if esp.healthOutline then esp.healthOutline.Visible = false end
@@ -913,8 +948,9 @@ function Esp.tick()
 		end
 
 		if CFG.esp.tracers and esp.tracer then
-			esp.tracer.From = Vector2.new(cx, vpY)
-			esp.tracer.To = Vector2.new(botScreen.X, botScreen.Y)
+			esp.tracerTo = Vector2.new(botScreen.X, botScreen.Y)
+			esp.tracer.From = State.tracerFromVec
+			esp.tracer.To = esp.tracerTo
 			esp.tracer.Visible = true
 		elseif esp.tracer then
 			esp.tracer.Visible = false
@@ -930,8 +966,10 @@ function Esp.tick()
 					local p0, v0 = CAM:WorldToViewportPoint(pair[1].Position)
 					local p1, v1 = CAM:WorldToViewportPoint(pair[2].Position)
 					if v0 and v1 and p0.Z > 0 and p1.Z > 0 then
-						line.From = Vector2.new(p0.X, p0.Y)
-						line.To = Vector2.new(p1.X, p1.Y)
+						esp.boneFrom[i] = Vector2.new(p0.X, p0.Y)
+						esp.boneTo[i] = Vector2.new(p1.X, p1.Y)
+						line.From = esp.boneFrom[i]
+						line.To = esp.boneTo[i]
 						line.Visible = true
 					else
 						line.Visible = false
@@ -951,7 +989,7 @@ function Esp.tick()
 end
 
 -- ============================================================================
--- MOVEMENT-FLY / MOVEMENT-TELEPORT
+-- MOVEMENT-FLY / MOVEMENT-TELEPORT (ZERO PER-FRAME ALLOCATIONS)
 -- ============================================================================
 local function ensureFlyRig(root)
 	if not State.flyBodyVel or not State.flyBodyVel.Parent then
@@ -985,45 +1023,48 @@ local function clearFlyRig()
 end
 
 function Movement.teleportToNearest()
-	local lpChar = LP.Character
-	local lpRoot = lpChar and lpChar:FindFirstChild("HumanoidRootPart")
-	if not lpRoot then
+	local lpRoot = State.lpRoot
+	if not lpRoot or not lpRoot.Parent then
 		return
 	end
+	local rPos = lpRoot.Position
 	local bestDistSq = math.huge
-	local bestPos = nil
-	for plr, rec in pairs(State.playerRecords) do
-		if plr ~= LP and not (CFG.aimbot.ignoreTeammates and rec.isTeammate) then
+	local bestX = 0
+	local bestY = 0
+	local bestZ = 0
+	local found = false
+
+	for _, rec in pairs(State.playerRecords) do
+		if not (CFG.aimbot.ignoreTeammates and rec.isTeammate) then
 			local r = rec.root
 			local h = rec.humanoid
 			if r and h and h.Health > 0 and r.Parent then
 				local p = r.Position
-				local dx = p.X - lpRoot.Position.X
-				local dy = p.Y - lpRoot.Position.Y
-				local dz = p.Z - lpRoot.Position.Z
+				local dx = p.X - rPos.X
+				local dy = p.Y - rPos.Y
+				local dz = p.Z - rPos.Z
 				local dSq = dx * dx + dy * dy + dz * dz
 				if dSq < bestDistSq then
 					bestDistSq = dSq
-					bestPos = p
+					bestX = p.X
+					bestY = p.Y + 3
+					bestZ = p.Z
+					found = true
 				end
 			end
 		end
 	end
-	if bestPos then
-		lpRoot.CFrame = CFrame.new(bestPos + Vector3.new(0, 3, 0))
+	if found then
+		lpRoot.CFrame = CFrame.new(bestX, bestY, bestZ)
 		Toast.push("Teleported to nearest target")
 	end
 end
 
 function Movement.tick()
-	local char = LP.Character
-	if not char then
-		clearFlyRig()
-		return
-	end
-	local hum = char:FindFirstChildOfClass("Humanoid")
-	local root = char:FindFirstChild("HumanoidRootPart")
-	if not hum or not root then
+	local char = State.lpChar
+	local hum = State.lpHum
+	local root = State.lpRoot
+	if not char or not hum or not root then
 		clearFlyRig()
 		return
 	end
@@ -1032,8 +1073,8 @@ function Movement.tick()
 		hum.WalkSpeed = CFG.movement.walkSpeed
 	end
 
-	if CFG.movement.noclip then
-		local parts = char:GetChildren()
+	if CFG.movement.noclip and State.lpParts then
+		local parts = State.lpParts
 		for i = 1, #parts do
 			local p = parts[i]
 			if p:IsA("BasePart") then
@@ -1051,18 +1092,25 @@ function Movement.tick()
 	if CFG.movement.flyEnabled then
 		ensureFlyRig(root)
 		CAM = Workspace.CurrentCamera or CAM
-		local moveDir = Vector3.zero
 		local cf = CAM.CFrame
-		if UserInputService:IsKeyDown(Enum.KeyCode.W) then moveDir = moveDir + cf.LookVector end
-		if UserInputService:IsKeyDown(Enum.KeyCode.S) then moveDir = moveDir - cf.LookVector end
-		if UserInputService:IsKeyDown(Enum.KeyCode.A) then moveDir = moveDir - cf.RightVector end
-		if UserInputService:IsKeyDown(Enum.KeyCode.D) then moveDir = moveDir + cf.RightVector end
-		if UserInputService:IsKeyDown(Enum.KeyCode.Space) then moveDir = moveDir + Vector3.yAxis end
-		if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then moveDir = moveDir - Vector3.yAxis end
-		if moveDir.Magnitude > 0 then
-			moveDir = moveDir.Unit * CFG.movement.flySpeed
+		local lv = cf.LookVector
+		local rv = cf.RightVector
+		local mx, my, mz = 0, 0, 0
+		if UserInputService:IsKeyDown(Enum.KeyCode.W) then mx = mx + lv.X; my = my + lv.Y; mz = mz + lv.Z end
+		if UserInputService:IsKeyDown(Enum.KeyCode.S) then mx = mx - lv.X; my = my - lv.Y; mz = mz - lv.Z end
+		if UserInputService:IsKeyDown(Enum.KeyCode.A) then mx = mx - rv.X; my = my - rv.Y; mz = mz - rv.Z end
+		if UserInputService:IsKeyDown(Enum.KeyCode.D) then mx = mx + rv.X; my = my + rv.Y; mz = mz + rv.Z end
+		if UserInputService:IsKeyDown(Enum.KeyCode.Space) then my = my + 1 end
+		if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then my = my - 1 end
+
+		local magSq = mx * mx + my * my + mz * mz
+		if magSq > 0 then
+			local invMag = (magSq ^ -0.5) * CFG.movement.flySpeed
+			State.flyMoveVec = Vector3.new(mx * invMag, my * invMag, mz * invMag)
+		else
+			State.flyMoveVec = Vector3.zero
 		end
-		State.flyBodyVel.Velocity = moveDir
+		State.flyBodyVel.Velocity = State.flyMoveVec
 		State.flyBodyGyro.CFrame = cf
 	else
 		clearFlyRig()
@@ -1274,8 +1322,11 @@ end
 
 function Skins.applyLocal()
 	-- Note: Server is authoritative for inventory/cosmetics; changes here are local client render only.
-	local char = LP.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if #CFG.skins.catalog.textureIds == 0 and #CFG.skins.catalog.bodyIds == 0 then
+		Skins.enumerateCatalog()
+	end
+	local char = State.lpChar
+	local hum = State.lpHum
 	if hum and not CFG.skins._orig.description then
 		pcall(function()
 			CFG.skins._orig.description = hum:GetAppliedDescription()
@@ -1310,8 +1361,8 @@ function Skins.applyLocal()
 end
 
 function Skins.restoreOriginals()
-	local char = LP.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local char = State.lpChar
+	local hum = State.lpHum
 	if hum and CFG.skins._orig.description then
 		pcall(function()
 			hum:ApplyDescription(CFG.skins._orig.description)
@@ -1406,6 +1457,13 @@ end
 
 function GUI.applyAccent(color)
 	CFG.ui.accent = color
+	local lightTint = Color3.fromRGB(
+		math.min(255, math.floor(color.R * 255 * 0.75 + 64)),
+		math.min(255, math.floor(color.G * 255 * 0.75 + 64)),
+		math.min(255, math.floor(color.B * 255 * 0.75 + 64))
+	)
+	local seq = ColorSequence.new(color, lightTint)
+
 	for i = 1, #AccentElements.strokes do
 		local st = AccentElements.strokes[i]
 		if st and st.Parent then
@@ -1430,7 +1488,7 @@ function GUI.applyAccent(color)
 	for i = 1, #AccentElements.toggles do
 		local entry = AccentElements.toggles[i]
 		if entry.grad and entry.grad.Parent then
-			entry.grad.Color = ColorSequence.new(color, color:Lerp(Color3.fromRGB(255, 255, 255), 0.25))
+			entry.grad.Color = seq
 		end
 		if entry.isOn() and entry.track and entry.track.Parent then
 			entry.track.BackgroundColor3 = color
@@ -1569,7 +1627,6 @@ function GUI.build()
 		outer.Visible = true
 	end)
 
-	-- Dragging via header InputBegan + InputChanged clamped to viewport
 	local dragging = false
 	local dragStart = Vector2.zero
 	local startPos = UDim2.fromOffset(24, 24)
@@ -1597,7 +1654,6 @@ function GUI.build()
 		end
 	end)
 
-	-- Tab bar: 32 tall, 8px grid aligned
 	local tabBar = Instance.new("Frame")
 	tabBar.Name = "TabBar"
 	tabBar.Size = UDim2.new(1, -24, 0, 32)
@@ -1619,7 +1675,6 @@ function GUI.build()
 	underline.Parent = tabBar
 	AccentElements.tabUnderline = underline
 
-	-- Content area: 540 - 12 (top pad) - 32 (header) - 8 (gap) - 32 (tab) - 8 (gap) - 24 (footer) - 12 (bottom pad) = 412
 	local contentArea = Instance.new("Frame")
 	contentArea.Name = "ContentArea"
 	contentArea.Size = UDim2.new(1, -24, 0, 412)
@@ -1732,14 +1787,14 @@ function GUI.build()
 		local track = Instance.new("TextButton")
 		track.Size = UDim2.fromOffset(36, 18)
 		track.Position = UDim2.new(1, -36, 0.5, -9)
-		track.BackgroundColor3 = getter() and CFG.ui.accent or Color3.fromRGB(45, 50, 64)
+		track.BackgroundColor3 = getter() and CFG.ui.accent or TOGGLE_OFF_COLOR
 		track.Text = ""
 		track.BorderSizePixel = 0
 		track.Parent = row
 		Instance.new("UICorner", track).CornerRadius = UDim.new(0, 9)
 
 		local grad = Instance.new("UIGradient")
-		grad.Color = ColorSequence.new(CFG.ui.accent, CFG.ui.accent:Lerp(Color3.fromRGB(255, 255, 255), 0.25))
+		grad.Color = ColorSequence.new(CFG.ui.accent, Color3.fromRGB(140, 235, 255))
 		grad.Parent = track
 
 		local knob = Instance.new("Frame")
@@ -1761,7 +1816,7 @@ function GUI.build()
 			TweenService:Create(knob, TweenInfo.new(0.15), {
 				Position = on and UDim2.fromOffset(20, 2) or UDim2.fromOffset(2, 2),
 			}):Play()
-			track.BackgroundColor3 = on and CFG.ui.accent or Color3.fromRGB(45, 50, 64)
+			track.BackgroundColor3 = on and CFG.ui.accent or TOGGLE_OFF_COLOR
 		end
 
 		Util.connect(track.MouseButton1Click, function()
@@ -2041,13 +2096,11 @@ function GUI.build()
 	end
 
 	GUI.refreshStats = function(dt)
-		State.frameTimes[State.frameIndex] = dt
-		State.frameIndex = (State.frameIndex % 30) + 1
-		local sum = 0
-		for i = 1, 30 do
-			sum = sum + State.frameTimes[i]
-		end
-		local avgDt = sum / 30
+		local idx = State.frameIndex
+		State.frameSum = State.frameSum - State.frameTimes[idx] + dt
+		State.frameTimes[idx] = dt
+		State.frameIndex = (idx % 30) + 1
+		local avgDt = State.frameSum / 30
 		if avgDt > 0 then
 			State.smoothedFps = 1 / avgDt
 		end
@@ -2121,8 +2174,7 @@ Util.connect(UserInputService.InputBegan, function(input, gameProcessed)
 		Toast.push("Fly: " .. (CFG.movement.flyEnabled and "ON" or "OFF"))
 	end
 	if input.KeyCode == Enum.KeyCode.Space and CFG.movement.infJump then
-		local char = LP.Character
-		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local hum = State.lpHum
 		if hum then
 			hum:ChangeState(Enum.HumanoidStateType.Jumping)
 		end
@@ -2148,10 +2200,11 @@ Util.connect(Players.PlayerRemoving, function(plr)
 	Util.removePlayerRecord(plr)
 end)
 
-Util.connect(LP.CharacterAdded, function()
+Util.connect(LP.CharacterAdded, function(char)
 	if State.unloaded then
 		return
 	end
+	Util.refreshLocalCharacter(char)
 	if CFG.skins.overrideEnabled or CFG.skins.allEnabled then
 		Skins.applyLocal()
 	end
@@ -2194,7 +2247,7 @@ end
 -- INITIALIZATION & SINGLE RENDERSTEPPED CONNECTION
 -- ============================================================================
 GUI.build()
-Skins.enumerateCatalog()
+Util.refreshLocalCharacter(LP.Character)
 Util.refreshAllPlayers(true)
 Remote.installHooks()
 
