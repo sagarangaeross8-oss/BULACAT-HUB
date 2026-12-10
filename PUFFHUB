@@ -1,4 +1,4 @@
--- PUFFHUB | Roblox / Luau | Rivals Client Suite (Camera AimLock + Smooth Drag + Cooler UI)
+-- PUFFHUB | Roblox / Luau | Rivals Client Suite (1v1/2v2/5v5 Aimbot + Draggable Pill + Multi-Color UI)
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -76,10 +76,10 @@ local CFG = {
 		visibleCheck = false,
 		visInterval = 0.12,
 		silentEnabled = true,
-		silentFov = 130,
-		fov = 150,
-		smooth = 0.25,
-		maxDist = 600,
+		silentFov = 140,
+		fov = 165,
+		smooth = 0.30,
+		maxDist = 750,
 		hitbox = "Head",
 		key = Enum.UserInputType.MouseButton2,
 	},
@@ -129,15 +129,18 @@ local CFG = {
 		},
 	},
 	ui = {
-		accent = Color3.fromRGB(0, 215, 255),
+		accent = Color3.fromRGB(0, 220, 255),
+		secondary = Color3.fromRGB(168, 85, 255),
 		presetIndex = 1,
 		presets = {
-			Color3.fromRGB(0, 215, 255),
-			Color3.fromRGB(255, 55, 115),
-			Color3.fromRGB(55, 245, 145),
-			Color3.fromRGB(255, 175, 40),
-			Color3.fromRGB(168, 95, 255),
-			Color3.fromRGB(242, 246, 255),
+			{ primary = Color3.fromRGB(0, 220, 255), secondary = Color3.fromRGB(168, 85, 255) },
+			{ primary = Color3.fromRGB(255, 55, 120), secondary = Color3.fromRGB(255, 165, 40) },
+			{ primary = Color3.fromRGB(50, 245, 150), secondary = Color3.fromRGB(0, 195, 255) },
+			{ primary = Color3.fromRGB(255, 180, 35), secondary = Color3.fromRGB(255, 65, 95) },
+			{ primary = Color3.fromRGB(165, 95, 255), secondary = Color3.fromRGB(255, 75, 185) },
+			{ primary = Color3.fromRGB(255, 95, 60), secondary = Color3.fromRGB(255, 215, 70) },
+			{ primary = Color3.fromRGB(45, 210, 195), secondary = Color3.fromRGB(95, 125, 255) },
+			{ primary = Color3.fromRGB(240, 246, 255), secondary = Color3.fromRGB(120, 175, 255) },
 		},
 	},
 }
@@ -160,7 +163,7 @@ local Dispatcher = {}
 local HOSTILE_COLOR = Color3.fromRGB(255, 45, 55)
 local TEAMMATE_COLOR = Color3.fromRGB(65, 140, 255)
 local HP_FILL_COLOR = Color3.fromRGB(60, 245, 125)
-local TOGGLE_OFF_COLOR = Color3.fromRGB(38, 43, 56)
+local TOGGLE_OFF_COLOR = Color3.fromRGB(36, 41, 55)
 local NEUTRAL_BRICK_GREY = BrickColor.new("Medium stone grey")
 local NEUTRAL_BRICK_WHITE = BrickColor.new("White")
 local VEC2_ZERO = Vector2.zero
@@ -207,6 +210,7 @@ local State = {
 	unloaded = false,
 	holdingAim = false,
 	activeTargetPlayer = nil,
+	activeTargetLabel = nil,
 	activeTargetPart = nil,
 	desiredAimPos = nil,
 	silentTargetPlayer = nil,
@@ -331,7 +335,7 @@ end
 function Util.refreshLocalCharacter(char)
 	State.lpChar = char
 	State.lpHum = char and char:FindFirstChildOfClass("Humanoid") or nil
-	State.lpRoot = char and char:FindFirstChild("HumanoidRootPart") or nil
+	State.lpRoot = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChildWhichIsA("BasePart")) or nil
 	State.lpParts = char and char:GetChildren() or nil
 	RAY_FILTER[2] = char
 end
@@ -364,7 +368,7 @@ function Hooks.count()
 end
 
 -- ============================================================================
--- TEAM CLASSIFICATION & HIGHLIGHT POOLING (1V1 / FFA / TEAM ACCURATE)
+-- TEAM CLASSIFICATION & HIGHLIGHT POOLING (1V1 / 2V2 / 5V5 / FFA ACCURATE)
 -- ============================================================================
 function Team.ensureHighlight(rec)
 	if rec.highlight then
@@ -627,8 +631,8 @@ function Util.refreshCharacterRecord(plr, rec, char)
 
 	rec.humanoid = char:FindFirstChildOfClass("Humanoid")
 	rec.head = char:FindFirstChild("Head")
-	rec.root = char:FindFirstChild("HumanoidRootPart")
-	rec.upperTorso = char:FindFirstChild("UpperTorso")
+	rec.root = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChildWhichIsA("BasePart")
+	rec.upperTorso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
 	rec.bonePairs = Util.buildBonePairs(char)
 	rec.dirty = true
 	Team.classifyPlayer(plr, rec)
@@ -696,7 +700,7 @@ end
 
 function Util.refreshAllPlayers(force)
 	local now = os.clock()
-	if not force and (now - State.lastRefresh) < 1.0 then
+	if not force and (now - State.lastRefresh) < 0.5 then
 		return
 	end
 	State.lastRefresh = now
@@ -718,48 +722,68 @@ function Util.refreshAllPlayers(force)
 	for plr, rec in pairs(State.playerRecords) do
 		if plr.Parent ~= Players then
 			Util.removePlayerRecord(plr)
-		elseif plr.Character ~= rec.character then
-			Util.refreshCharacterRecord(plr, rec, plr.Character)
-		elseif rec.dirty then
-			Team.classifyPlayer(plr, rec)
+		else
+			local resolvedChar = plr.Character
+			if not resolvedChar then
+				local wsChar = Workspace:FindFirstChild(plr.Name)
+				if wsChar and wsChar:IsA("Model") and wsChar:FindFirstChildOfClass("Humanoid") then
+					resolvedChar = wsChar
+				end
+			end
+			if resolvedChar ~= rec.character then
+				Util.refreshCharacterRecord(plr, rec, resolvedChar)
+			elseif rec.dirty then
+				Team.classifyPlayer(plr, rec)
+			end
 		end
 	end
 end
 
 -- ============================================================================
--- AIMBOT-PREDICT, POST-CAMERA LOCK & SILENT AIM
+-- AIMBOT-PREDICT (1V1/2V2/5V5), POST-CAMERA LOCK & SILENT AIM
 -- ============================================================================
-local function getHitboxPart(rec)
-	local hb = CFG.aimbot.hitbox
-	if hb == "Head" and rec.head then
-		return rec.head
-	elseif hb == "UpperTorso" and rec.upperTorso then
-		return rec.upperTorso
-	elseif hb == "HumanoidRootPart" and rec.root then
-		return rec.root
+local function pickPartFromCharacter(model)
+	if not model then
+		return nil, nil
 	end
-	return rec.head or rec.root or rec.upperTorso
+	local hum = model:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then
+		return nil, nil
+	end
+	local hb = CFG.aimbot.hitbox
+	local part = nil
+	if hb == "Head" then
+		part = model:FindFirstChild("Head")
+	elseif hb == "UpperTorso" then
+		part = model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso")
+	elseif hb == "HumanoidRootPart" then
+		part = model:FindFirstChild("HumanoidRootPart")
+	end
+	part = part or model:FindFirstChild("Head") or model:FindFirstChild("HumanoidRootPart") or model:FindFirstChildWhichIsA("BasePart")
+	return part, hum
 end
 
-local function checkRecordVisibility(rec, origin, targetPos, now)
+local function checkVisibilityToPart(targetChar, origin, targetPos, rec, now)
 	if not CFG.aimbot.visibleCheck then
 		return true
 	end
-	if (now - rec.lastVisCheck) < CFG.aimbot.visInterval then
+	if rec and (now - rec.lastVisCheck) < CFG.aimbot.visInterval then
 		return rec.visCached
 	end
-	rec.lastVisCheck = now
+	if rec then
+		rec.lastVisCheck = now
+	end
 	RAY_FILTER[1] = CAM
 	RAY_FILTER[2] = State.lpChar
 	local dir = targetPos - origin
 	local hit = Workspace:Raycast(origin, dir, RAY_PARAMS)
-	if not hit then
-		rec.visCached = true
-		return true
+	local vis = true
+	if hit then
+		vis = (targetChar and hit.Instance:IsDescendantOf(targetChar)) or false
 	end
-	local targetChar = rec.character
-	local vis = targetChar and hit.Instance:IsDescendantOf(targetChar) or false
-	rec.visCached = vis
+	if rec then
+		rec.visCached = vis
+	end
 	return vis
 end
 
@@ -784,6 +808,7 @@ function Aimbot.scanTargets()
 	end
 	if not CFG.aimbot.enabled and not CFG.aimbot.silentEnabled then
 		State.activeTargetPlayer = nil
+		State.activeTargetLabel = nil
 		State.activeTargetPart = nil
 		State.desiredAimPos = nil
 		State.silentTargetPlayer = nil
@@ -813,97 +838,114 @@ function Aimbot.scanTargets()
 	local bestAimScoreSq = math.huge
 	local bestAimPart = nil
 	local bestAimPlr = nil
-	local bestAimRec = nil
+	local bestAimLabel = nil
 	local bestAimTarget = nil
 
 	local bestSilentScoreSq = math.huge
 	local bestSilentPart = nil
 	local bestSilentPlr = nil
-	local bestSilentRec = nil
 
+	local function evaluateCandidate(model, plr, rec, labelName, isMate)
+		if CFG.aimbot.ignoreTeammates and isMate then
+			return
+		end
+		if not model or model == State.lpChar or not model.Parent then
+			return
+		end
+		local part, hum = pickPartFromCharacter(model)
+		if not part or not hum or not part.Parent then
+			return
+		end
+		local pPos = part.Position
+		if not isFiniteVec3(pPos) then
+			return
+		end
+		local dx = pPos.X - camPos.X
+		local dy = pPos.Y - camPos.Y
+		local dz = pPos.Z - camPos.Z
+		local dSq = dx * dx + dy * dy + dz * dz
+		if dSq > maxDistSq then
+			return
+		end
+
+		local sp, onScreen = CAM:WorldToViewportPoint(pPos)
+		if not (onScreen and sp.Z > 0 and isFiniteNumber(sp.X) and isFiniteNumber(sp.Y)) then
+			return
+		end
+
+		local sx = sp.X - cx
+		local sy = sp.Y - cy
+		local sDistSq = sx * sx + sy * sy
+
+		if not checkVisibilityToPart(model, camPos, pPos, rec, now) then
+			return
+		end
+
+		local vel = part.AssemblyLinearVelocity
+		if not isFiniteVec3(vel) or vel.Magnitude > 180 then
+			vel = VEC3_ZERO
+		end
+		local predPos = Vector3.new(
+			pPos.X + vel.X * leadSec,
+			pPos.Y + vel.Y * leadSec,
+			pPos.Z + vel.Z * leadSec
+		)
+
+		if CFG.aimbot.enabled and sDistSq <= aimFovSq and sDistSq < bestAimScoreSq then
+			bestAimScoreSq = sDistSq
+			bestAimPart = part
+			bestAimPlr = plr
+			bestAimLabel = labelName
+			bestAimTarget = predPos
+		end
+		if CFG.aimbot.silentEnabled and sDistSq <= silentFovSq and sDistSq < bestSilentScoreSq then
+			bestSilentScoreSq = sDistSq
+			bestSilentPart = part
+			bestSilentPlr = plr
+		end
+	end
+
+	local seenModels = {}
 	for plr, rec in pairs(State.playerRecords) do
-		if not (CFG.aimbot.ignoreTeammates and rec.isTeammate) then
-			local hum = rec.humanoid
-			local part = getHitboxPart(rec)
-			if hum and part and hum.Health > 0 and part.Parent then
-				local pPos = part.Position
-				if isFiniteVec3(pPos) then
-					local dx = pPos.X - camPos.X
-					local dy = pPos.Y - camPos.Y
-					local dz = pPos.Z - camPos.Z
-					local dSq = dx * dx + dy * dy + dz * dz
-					if dSq <= maxDistSq then
-						local vel = part.AssemblyLinearVelocity
-						if not isFiniteVec3(vel) or vel.Magnitude > 180 then
-							vel = VEC3_ZERO
-						end
-						local predPos = Vector3.new(
-							pPos.X + vel.X * leadSec,
-							pPos.Y + vel.Y * leadSec,
-							pPos.Z + vel.Z * leadSec
-						)
-						local sp, onScreen = CAM:WorldToViewportPoint(pPos)
-						if onScreen and sp.Z > 0 and isFiniteNumber(sp.X) and isFiniteNumber(sp.Y) then
-							local sx = sp.X - cx
-							local sy = sp.Y - cy
-							local sDistSq = sx * sx + sy * sy
-							if CFG.aimbot.enabled and sDistSq <= aimFovSq and sDistSq < bestAimScoreSq then
-								bestAimScoreSq = sDistSq
-								bestAimPart = part
-								bestAimPlr = plr
-								bestAimRec = rec
-								bestAimTarget = predPos
-							end
-							if CFG.aimbot.silentEnabled and sDistSq <= silentFovSq and sDistSq < bestSilentScoreSq then
-								bestSilentScoreSq = sDistSq
-								bestSilentPart = part
-								bestSilentPlr = plr
-								bestSilentRec = rec
-							end
-						end
+		local char = rec.character or plr.Character
+		if char then
+			seenModels[char] = true
+			evaluateCandidate(char, plr, rec, rec.displayName or plr.Name, rec.isTeammate)
+		end
+	end
+
+	-- Fallback scan for 1v1/2v2/5v5 models or arena targets in Workspace
+	local okChildren, children = pcall(function() return Workspace:GetChildren() end)
+	if okChildren and children then
+		for i = 1, #children do
+			local obj = children[i]
+			if obj:IsA("Model") and not seenModels[obj] and obj ~= State.lpChar then
+				if obj:FindFirstChildOfClass("Humanoid") then
+					local matchedPlr = Players:GetPlayerFromCharacter(obj)
+					local isMate = false
+					if matchedPlr and State.playerRecords[matchedPlr] then
+						isMate = State.playerRecords[matchedPlr].isTeammate
 					end
+					evaluateCandidate(obj, matchedPlr, nil, obj.Name, isMate)
 				end
 			end
 		end
 	end
 
-	if bestSilentPart and bestSilentRec and not (CFG.aimbot.ignoreTeammates and bestSilentRec.isTeammate) then
-		if checkRecordVisibility(bestSilentRec, camPos, bestSilentPart.Position, now) then
-			State.silentTargetPlayer = bestSilentPlr
-			State.silentTargetPart = bestSilentPart
-		else
-			State.silentTargetPlayer = nil
-			State.silentTargetPart = nil
-		end
+	State.silentTargetPlayer = bestSilentPlr
+	State.silentTargetPart = bestSilentPart
+
+	if CFG.aimbot.enabled and bestAimPart and bestAimTarget then
+		State.activeTargetPlayer = bestAimPlr
+		State.activeTargetLabel = bestAimLabel
+		State.activeTargetPart = bestAimPart
+		State.desiredAimPos = bestAimTarget
 	else
-		State.silentTargetPlayer = nil
-		State.silentTargetPart = nil
-	end
-
-	if not CFG.aimbot.enabled or not bestAimPart or not bestAimPlr or not bestAimRec or not bestAimTarget then
 		State.activeTargetPlayer = nil
+		State.activeTargetLabel = nil
 		State.activeTargetPart = nil
 		State.desiredAimPos = nil
-		return
 	end
-
-	if CFG.aimbot.ignoreTeammates and bestAimRec.isTeammate then
-		State.activeTargetPlayer = nil
-		State.activeTargetPart = nil
-		State.desiredAimPos = nil
-		return
-	end
-
-	if not checkRecordVisibility(bestAimRec, camPos, bestAimPart.Position, now) then
-		State.activeTargetPlayer = nil
-		State.activeTargetPart = nil
-		State.desiredAimPos = nil
-		return
-	end
-
-	State.activeTargetPlayer = bestAimPlr
-	State.activeTargetPart = bestAimPart
-	State.desiredAimPos = bestAimTarget
 end
 
 function Aimbot.applyCameraStep(dt)
@@ -934,8 +976,7 @@ function Aimbot.applyCameraStep(dt)
 	if s >= 0.995 then
 		alpha = 1
 	else
-		-- Smoothness 0.05 -> ~5.5 rad/s pull; 0.90 -> ~31 rad/s pull
-		local rate = 4.0 + (s * 30.0)
+		local rate = 4.5 + (s * 32.0)
 		alpha = math.clamp(1 - math.exp(-rate * stepDt), 0.01, 1)
 	end
 
@@ -1645,12 +1686,13 @@ function Skins.restoreOriginals()
 end
 
 -- ============================================================================
--- TOAST QUEUE (MAX 3) & UPGRADED GLASS-DARK GUI (392x552, 6 TABS, DRAG FIX)
+-- TOAST QUEUE (MAX 3) & MULTI-COLOR GLASS-DARK GUI (DRAGGABLE PANEL + PILL)
 -- ============================================================================
 local ToastContainer = nil
 local ActiveToasts = {}
 local AccentElements = {
 	strokes = {},
+	secondaryStrokes = {},
 	toggles = {},
 	sliders = {},
 	fills = {},
@@ -1671,9 +1713,9 @@ function Toast.push(msg)
 	end
 
 	local frame = Instance.new("Frame")
-	frame.Size = UDim2.fromOffset(232, 38)
+	frame.Size = UDim2.fromOffset(236, 38)
 	frame.Position = UDim2.new(1, 250, 0, (#ActiveToasts) * 46)
-	frame.BackgroundColor3 = Color3.fromRGB(16, 19, 28)
+	frame.BackgroundColor3 = Color3.fromRGB(16, 19, 29)
 	frame.BorderSizePixel = 0
 	frame.Parent = ToastContainer
 
@@ -1685,17 +1727,17 @@ function Toast.push(msg)
 	table.insert(AccentElements.toasts, stroke)
 
 	local accentBar = Instance.new("Frame")
-	accentBar.Size = UDim2.new(0, 3, 1, -10)
+	accentBar.Size = UDim2.new(0, 4, 1, -10)
 	accentBar.Position = UDim2.fromOffset(5, 5)
-	accentBar.BackgroundColor3 = CFG.ui.accent
+	accentBar.BackgroundColor3 = CFG.ui.secondary
 	accentBar.BorderSizePixel = 0
 	accentBar.Parent = frame
 	Instance.new("UICorner", accentBar).CornerRadius = UDim.new(0, 2)
 	table.insert(AccentElements.fills, accentBar)
 
 	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.new(1, -20, 1, 0)
-	lbl.Position = UDim2.fromOffset(14, 0)
+	lbl.Size = UDim2.new(1, -22, 1, 0)
+	lbl.Position = UDim2.fromOffset(15, 0)
 	lbl.BackgroundTransparency = 1
 	lbl.Font = Enum.Font.GothamMedium
 	lbl.TextSize = 12
@@ -1708,7 +1750,7 @@ function Toast.push(msg)
 	table.insert(ActiveToasts, frame)
 
 	TweenService:Create(frame, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-		Position = UDim2.new(1, -232, 0, frame.Position.Y.Offset),
+		Position = UDim2.new(1, -236, 0, frame.Position.Y.Offset),
 	}):Play()
 
 	task.delay(2.0, function()
@@ -1732,46 +1774,52 @@ function Toast.push(msg)
 	end)
 end
 
-function GUI.applyAccent(color)
-	CFG.ui.accent = color
-	local lightTint = Color3.fromRGB(
-		math.min(255, math.floor(color.R * 255 * 0.72 + 72)),
-		math.min(255, math.floor(color.G * 255 * 0.72 + 72)),
-		math.min(255, math.floor(color.B * 255 * 0.72 + 72))
-	)
-	local seq = ColorSequence.new(color, lightTint)
+function GUI.applyAccent(primaryColor, secondaryColor)
+	CFG.ui.accent = primaryColor
+	CFG.ui.secondary = secondaryColor or CFG.ui.secondary
+	local seq = ColorSequence.new(CFG.ui.accent, CFG.ui.secondary)
 
 	for i = 1, #AccentElements.strokes do
 		local st = AccentElements.strokes[i]
 		if st and st.Parent then
-			st.Color = color
+			st.Color = CFG.ui.accent
+		end
+	end
+	for i = 1, #AccentElements.secondaryStrokes do
+		local st = AccentElements.secondaryStrokes[i]
+		if st and st.Parent then
+			st.Color = CFG.ui.secondary
 		end
 	end
 	for i = 1, #AccentElements.toasts do
 		local st = AccentElements.toasts[i]
 		if st and st.Parent then
-			st.Color = color
+			st.Color = CFG.ui.accent
 		end
 	end
 	for i = 1, #AccentElements.fills do
 		local f = AccentElements.fills[i]
 		if f and f.Parent then
-			f.BackgroundColor3 = color
+			f.BackgroundColor3 = CFG.ui.accent
 		end
 	end
 	for i = 1, #AccentElements.badges do
 		local b = AccentElements.badges[i]
 		if b and b.Parent then
-			b.TextColor3 = color
+			b.TextColor3 = CFG.ui.accent
 		end
 	end
 	if AccentElements.tabUnderline and AccentElements.tabUnderline.Parent then
-		AccentElements.tabUnderline.BackgroundColor3 = color
+		AccentElements.tabUnderline.BackgroundColor3 = CFG.ui.accent
+		local uGrad = AccentElements.tabUnderline:FindFirstChildOfClass("UIGradient")
+		if uGrad then
+			uGrad.Color = seq
+		end
 	end
 	for i = 1, #AccentElements.sliders do
 		local knob = AccentElements.sliders[i]
 		if knob and knob.Parent then
-			knob.BackgroundColor3 = color
+			knob.BackgroundColor3 = CFG.ui.accent
 		end
 	end
 	for i = 1, #AccentElements.toggles do
@@ -1780,7 +1828,7 @@ function GUI.applyAccent(color)
 			entry.grad.Color = seq
 		end
 		if entry.isOn() and entry.track and entry.track.Parent then
-			entry.track.BackgroundColor3 = color
+			entry.track.BackgroundColor3 = CFG.ui.accent
 		end
 	end
 end
@@ -1806,16 +1854,16 @@ function GUI.build()
 
 	ToastContainer = Instance.new("Frame")
 	ToastContainer.Name = "ToastContainer"
-	ToastContainer.Size = UDim2.fromOffset(232, 148)
-	ToastContainer.Position = UDim2.new(1, -244, 0, 14)
+	ToastContainer.Size = UDim2.fromOffset(236, 148)
+	ToastContainer.Position = UDim2.new(1, -248, 0, 14)
 	ToastContainer.BackgroundTransparency = 1
 	ToastContainer.Parent = gui
 
 	local outer = Instance.new("Frame")
 	outer.Name = "OuterPanel"
-	outer.Size = UDim2.fromOffset(392, 552)
+	outer.Size = UDim2.fromOffset(396, 556)
 	outer.Position = UDim2.fromOffset(28, 28)
-	outer.BackgroundColor3 = Color3.fromRGB(12, 14, 21)
+	outer.BackgroundColor3 = Color3.fromRGB(11, 13, 21)
 	outer.BorderSizePixel = 0
 	outer.Active = true
 	outer.Parent = gui
@@ -1823,17 +1871,17 @@ function GUI.build()
 	Instance.new("UICorner", outer).CornerRadius = UDim.new(0, 14)
 
 	local panelGrad = Instance.new("UIGradient")
-	panelGrad.Rotation = 145
+	panelGrad.Rotation = 140
 	panelGrad.Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, Color3.fromRGB(18, 22, 33)),
-		ColorSequenceKeypoint.new(0.55, Color3.fromRGB(12, 14, 21)),
-		ColorSequenceKeypoint.new(1, Color3.fromRGB(9, 11, 17)),
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(20, 24, 38)),
+		ColorSequenceKeypoint.new(0.55, Color3.fromRGB(12, 14, 22)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(8, 10, 16)),
 	})
 	panelGrad.Parent = outer
 
 	local outerStroke = Instance.new("UIStroke")
-	outerStroke.Thickness = 1.2
-	outerStroke.Transparency = 0.35
+	outerStroke.Thickness = 1.4
+	outerStroke.Transparency = 0.25
 	outerStroke.Color = CFG.ui.accent
 	outerStroke.Parent = outer
 	table.insert(AccentElements.strokes, outerStroke)
@@ -1851,33 +1899,61 @@ function GUI.build()
 	shadow.ZIndex = outer.ZIndex - 1
 	shadow.Parent = outer
 
-	local pill = Instance.new("TextButton")
+	-- Draggable open/close pill
+	local pill = Instance.new("Frame")
 	pill.Name = "MinimizedPill"
-	pill.Size = UDim2.fromOffset(132, 34)
+	pill.Size = UDim2.fromOffset(156, 36)
 	pill.Position = outer.Position
-	pill.BackgroundColor3 = Color3.fromRGB(14, 17, 25)
-	pill.TextColor3 = Color3.fromRGB(244, 248, 255)
-	pill.Font = Enum.Font.GothamBold
-	pill.TextSize = 12
-	pill.Text = "PUFFHUB // OPEN"
-	pill.Visible = false
+	pill.BackgroundColor3 = Color3.fromRGB(14, 17, 26)
 	pill.BorderSizePixel = 0
+	pill.Active = true
+	pill.Visible = false
 	pill.Parent = gui
-	Instance.new("UICorner", pill).CornerRadius = UDim.new(0, 12)
+	Instance.new("UICorner", pill).CornerRadius = UDim.new(0, 11)
+
 	local pillStroke = Instance.new("UIStroke")
-	pillStroke.Thickness = 1.2
-	pillStroke.Transparency = 0.35
+	pillStroke.Thickness = 1.3
+	pillStroke.Transparency = 0.25
 	pillStroke.Color = CFG.ui.accent
 	pillStroke.Parent = pill
 	table.insert(AccentElements.strokes, pillStroke)
 
-	-- Top drag bar (44px tall) + invisible drag handle over header for effortless grabbing
+	local pillDragBtn = Instance.new("TextButton")
+	pillDragBtn.Name = "PillDrag"
+	pillDragBtn.Size = UDim2.new(1, -34, 1, 0)
+	pillDragBtn.Position = UDim2.fromOffset(0, 0)
+	pillDragBtn.BackgroundTransparency = 1
+	pillDragBtn.Text = "  PUFFHUB"
+	pillDragBtn.TextColor3 = Color3.fromRGB(246, 249, 255)
+	pillDragBtn.Font = Enum.Font.GothamBold
+	pillDragBtn.TextSize = 12
+	pillDragBtn.TextXAlignment = Enum.TextXAlignment.Left
+	pillDragBtn.AutoButtonColor = false
+	pillDragBtn.ZIndex = pill.ZIndex + 1
+	pillDragBtn.Parent = pill
+
+	local pillOpenBtn = Instance.new("TextButton")
+	pillOpenBtn.Name = "PillOpen"
+	pillOpenBtn.Size = UDim2.fromOffset(26, 24)
+	pillOpenBtn.Position = UDim2.new(1, -30, 0.5, -12)
+	pillOpenBtn.BackgroundColor3 = Color3.fromRGB(28, 34, 52)
+	pillOpenBtn.TextColor3 = CFG.ui.accent
+	pillOpenBtn.Font = Enum.Font.GothamBold
+	pillOpenBtn.TextSize = 12
+	pillOpenBtn.Text = "+"
+	pillOpenBtn.BorderSizePixel = 0
+	pillOpenBtn.ZIndex = pill.ZIndex + 2
+	pillOpenBtn.Parent = pill
+	Instance.new("UICorner", pillOpenBtn).CornerRadius = UDim.new(0, 6)
+	table.insert(AccentElements.badges, pillOpenBtn)
+
+	-- Header bar
 	local header = Instance.new("Frame")
 	header.Name = "Header"
-	header.Size = UDim2.new(1, -24, 0, 38)
+	header.Size = UDim2.new(1, -24, 0, 40)
 	header.Position = UDim2.fromOffset(12, 10)
-	header.BackgroundColor3 = Color3.fromRGB(20, 24, 36)
-	header.BackgroundTransparency = 0.35
+	header.BackgroundColor3 = Color3.fromRGB(20, 24, 38)
+	header.BackgroundTransparency = 0.25
 	header.BorderSizePixel = 0
 	header.Active = true
 	header.Parent = outer
@@ -1885,13 +1961,14 @@ function GUI.build()
 
 	local headerStroke = Instance.new("UIStroke")
 	headerStroke.Thickness = 1
-	headerStroke.Transparency = 0.78
-	headerStroke.Color = Color3.fromRGB(120, 140, 180)
+	headerStroke.Transparency = 0.55
+	headerStroke.Color = CFG.ui.secondary
 	headerStroke.Parent = header
+	table.insert(AccentElements.secondaryStrokes, headerStroke)
 
 	local dot = Instance.new("Frame")
-	dot.Size = UDim2.fromOffset(8, 8)
-	dot.Position = UDim2.new(0, 10, 0.5, -4)
+	dot.Size = UDim2.fromOffset(9, 9)
+	dot.Position = UDim2.new(0, 11, 0.5, -4.5)
 	dot.BackgroundColor3 = CFG.ui.accent
 	dot.BorderSizePixel = 0
 	dot.Parent = header
@@ -1900,7 +1977,7 @@ function GUI.build()
 
 	local titleLbl = Instance.new("TextLabel")
 	titleLbl.Size = UDim2.new(0.45, -18, 1, 0)
-	titleLbl.Position = UDim2.fromOffset(24, 0)
+	titleLbl.Position = UDim2.fromOffset(26, 0)
 	titleLbl.BackgroundTransparency = 1
 	titleLbl.Font = Enum.Font.GothamBlack
 	titleLbl.TextSize = 14
@@ -1913,7 +1990,7 @@ function GUI.build()
 	execLbl.Size = UDim2.new(0.42, -10, 1, 0)
 	execLbl.Position = UDim2.new(0.45, 0, 0, 0)
 	execLbl.BackgroundTransparency = 1
-	execLbl.Font = Enum.Font.GothamMedium
+	execLbl.Font = Enum.Font.GothamBold
 	execLbl.TextSize = 10
 	execLbl.TextColor3 = CFG.ui.accent
 	execLbl.TextXAlignment = Enum.TextXAlignment.Right
@@ -1924,7 +2001,7 @@ function GUI.build()
 	local minBtn = Instance.new("TextButton")
 	minBtn.Size = UDim2.fromOffset(28, 26)
 	minBtn.Position = UDim2.new(1, -34, 0.5, -13)
-	minBtn.BackgroundColor3 = Color3.fromRGB(30, 36, 52)
+	minBtn.BackgroundColor3 = Color3.fromRGB(30, 36, 54)
 	minBtn.TextColor3 = Color3.fromRGB(235, 242, 255)
 	minBtn.Font = Enum.Font.GothamBold
 	minBtn.TextSize = 14
@@ -1934,7 +2011,6 @@ function GUI.build()
 	minBtn.Parent = header
 	Instance.new("UICorner", minBtn).CornerRadius = UDim.new(0, 7)
 
-	-- Dedicated drag strip covering the entire top bar except minimize button
 	local dragHandle = Instance.new("TextButton")
 	dragHandle.Name = "DragHandle"
 	dragHandle.Size = UDim2.new(1, -46, 1, 0)
@@ -1950,57 +2026,73 @@ function GUI.build()
 		pill.Position = outer.Position
 		pill.Visible = true
 	end)
-	Util.connect(pill.MouseButton1Click, function()
+	Util.connect(pillOpenBtn.MouseButton1Click, function()
 		pill.Visible = false
 		outer.Position = pill.Position
 		outer.Visible = true
 	end)
 
-	-- Rock-solid drag controller using GetMouseLocation() delta
-	local draggingWindow = false
+	-- Shared drag controller for both main window and open/close pill
+	local activeDragTarget = nil
 	local dragOriginMouse = VEC2_ZERO
-	local dragOriginPanel = Vector2.new(28, 28)
+	local dragOriginPos = VEC2_ZERO
 
-	local function beginWindowDrag()
-		draggingWindow = true
+	local function startDrag(targetFrame)
+		activeDragTarget = targetFrame
 		dragOriginMouse = getMouseVec2()
-		dragOriginPanel = Vector2.new(outer.Position.X.Offset, outer.Position.Y.Offset)
+		dragOriginPos = Vector2.new(targetFrame.Position.X.Offset, targetFrame.Position.Y.Offset)
 	end
 
-	Util.connect(dragHandle.MouseButton1Down, beginWindowDrag)
+	Util.connect(dragHandle.MouseButton1Down, function()
+		startDrag(outer)
+	end)
 	Util.connect(dragHandle.InputBegan, function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			beginWindowDrag()
+			startDrag(outer)
+		end
+	end)
+
+	Util.connect(pillDragBtn.MouseButton1Down, function()
+		startDrag(pill)
+	end)
+	Util.connect(pillDragBtn.InputBegan, function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			startDrag(pill)
 		end
 	end)
 
 	Util.connect(UserInputService.InputChanged, function(input)
-		if not draggingWindow then
+		if not activeDragTarget then
 			return
 		end
 		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
 			local curMouse = getMouseVec2()
 			local delta = curMouse - dragOriginMouse
 			local vp = (Workspace.CurrentCamera or CAM) and (Workspace.CurrentCamera or CAM).ViewportSize or Vector2.new(1920, 1080)
-			local maxX = math.max(0, vp.X - outer.AbsoluteSize.X)
-			local maxY = math.max(0, vp.Y - outer.AbsoluteSize.Y)
-			local nx = math.clamp(dragOriginPanel.X + delta.X, 0, maxX)
-			local ny = math.clamp(dragOriginPanel.Y + delta.Y, 0, maxY)
-			outer.Position = UDim2.fromOffset(math.floor(nx), math.floor(ny))
-			pill.Position = outer.Position
+			local maxX = math.max(0, vp.X - activeDragTarget.AbsoluteSize.X)
+			local maxY = math.max(0, vp.Y - activeDragTarget.AbsoluteSize.Y)
+			local nx = math.clamp(dragOriginPos.X + delta.X, 0, maxX)
+			local ny = math.clamp(dragOriginPos.Y + delta.Y, 0, maxY)
+			activeDragTarget.Position = UDim2.fromOffset(math.floor(nx), math.floor(ny))
+			if activeDragTarget == outer then
+				pill.Position = outer.Position
+			else
+				outer.Position = pill.Position
+			end
 		end
 	end)
 
 	Util.connect(UserInputService.InputEnded, function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			draggingWindow = false
+			activeDragTarget = nil
 		end
 	end)
 
 	Util.connect(UserInputService.WindowFocusReleased, function()
-		draggingWindow = false
+		activeDragTarget = nil
 		State.holdingAim = false
 		State.activeTargetPlayer = nil
+		State.activeTargetLabel = nil
 		State.activeTargetPart = nil
 		State.desiredAimPos = nil
 	end)
@@ -2009,8 +2101,8 @@ function GUI.build()
 	local statusStrip = Instance.new("Frame")
 	statusStrip.Name = "TargetStrip"
 	statusStrip.Size = UDim2.new(1, -24, 0, 26)
-	statusStrip.Position = UDim2.fromOffset(12, 54)
-	statusStrip.BackgroundColor3 = Color3.fromRGB(17, 20, 30)
+	statusStrip.Position = UDim2.fromOffset(12, 56)
+	statusStrip.BackgroundColor3 = Color3.fromRGB(17, 20, 31)
 	statusStrip.BorderSizePixel = 0
 	statusStrip.Parent = outer
 	Instance.new("UICorner", statusStrip).CornerRadius = UDim.new(0, 8)
@@ -2024,14 +2116,14 @@ function GUI.build()
 	targetLbl.TextColor3 = Color3.fromRGB(165, 178, 202)
 	targetLbl.TextXAlignment = Enum.TextXAlignment.Left
 	targetLbl.TextTruncate = Enum.TextTruncate.AtEnd
-	targetLbl.Text = "AIM: READY  |  LOCK: NONE"
+	targetLbl.Text = "1V1/2V2/5V5 AIM: READY  |  TARGET: NONE"
 	targetLbl.Parent = statusStrip
 
 	local tabBar = Instance.new("Frame")
 	tabBar.Name = "TabBar"
 	tabBar.Size = UDim2.new(1, -24, 0, 32)
-	tabBar.Position = UDim2.fromOffset(12, 86)
-	tabBar.BackgroundColor3 = Color3.fromRGB(17, 20, 30)
+	tabBar.Position = UDim2.fromOffset(12, 88)
+	tabBar.BackgroundColor3 = Color3.fromRGB(17, 20, 31)
 	tabBar.BorderSizePixel = 0
 	tabBar.Parent = outer
 	Instance.new("UICorner", tabBar).CornerRadius = UDim.new(0, 8)
@@ -2039,7 +2131,7 @@ function GUI.build()
 	local tabNames = { "AIM", "ESP", "MOVE", "REMOTE", "SKINS", "UI" }
 	local tabButtons = {}
 	local pages = {}
-	local tabW = (392 - 24) / #tabNames
+	local tabW = (396 - 24) / #tabNames
 
 	local underline = Instance.new("Frame")
 	underline.Name = "TabUnderline"
@@ -2049,12 +2141,15 @@ function GUI.build()
 	underline.BorderSizePixel = 0
 	underline.Parent = tabBar
 	Instance.new("UICorner", underline).CornerRadius = UDim.new(0, 1)
+	local underlineGrad = Instance.new("UIGradient")
+	underlineGrad.Color = ColorSequence.new(CFG.ui.accent, CFG.ui.secondary)
+	underlineGrad.Parent = underline
 	AccentElements.tabUnderline = underline
 
 	local contentArea = Instance.new("Frame")
 	contentArea.Name = "ContentArea"
-	contentArea.Size = UDim2.new(1, -24, 0, 380)
-	contentArea.Position = UDim2.fromOffset(12, 126)
+	contentArea.Size = UDim2.new(1, -24, 0, 382)
+	contentArea.Position = UDim2.fromOffset(12, 128)
 	contentArea.BackgroundTransparency = 1
 	contentArea.Parent = outer
 
@@ -2135,7 +2230,7 @@ function GUI.build()
 		hdr.BackgroundTransparency = 1
 		hdr.Font = Enum.Font.GothamBold
 		hdr.TextSize = 11
-		hdr.TextTransparency = 0.15
+		hdr.TextTransparency = 0.12
 		hdr.TextColor3 = CFG.ui.accent
 		hdr.TextXAlignment = Enum.TextXAlignment.Left
 		hdr.Text = "// " .. string.upper(text)
@@ -2146,12 +2241,12 @@ function GUI.build()
 	end
 
 	local function styleCard(row)
-		row.BackgroundColor3 = Color3.fromRGB(19, 23, 35)
-		row.BackgroundTransparency = 0.12
+		row.BackgroundColor3 = Color3.fromRGB(19, 23, 36)
+		row.BackgroundTransparency = 0.1
 		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
 		local st = Instance.new("UIStroke")
 		st.Thickness = 1
-		st.Transparency = 0.85
+		st.Transparency = 0.82
 		st.Color = Color3.fromRGB(130, 150, 190)
 		st.Parent = row
 	end
@@ -2184,7 +2279,7 @@ function GUI.build()
 		Instance.new("UICorner", track).CornerRadius = UDim.new(0, 10)
 
 		local grad = Instance.new("UIGradient")
-		grad.Color = ColorSequence.new(CFG.ui.accent, Color3.fromRGB(150, 240, 255))
+		grad.Color = ColorSequence.new(CFG.ui.accent, CFG.ui.secondary)
 		grad.Parent = track
 
 		local knob = Instance.new("Frame")
@@ -2244,7 +2339,7 @@ function GUI.build()
 		readLbl.Parent = row
 		table.insert(AccentElements.badges, readLbl)
 
-		local trackW = 342
+		local trackW = 346
 		local track = Instance.new("Frame")
 		track.Size = UDim2.fromOffset(trackW, 6)
 		track.Position = UDim2.fromOffset(10, 27)
@@ -2452,26 +2547,32 @@ function GUI.build()
 
 	-- UI TAB
 	local setPage = pages[6]
-	addSection(setPage, "Accent Theme")
+	addSection(setPage, "Multi-Color Accent Palettes")
 	local swatchRow = Instance.new("Frame")
-	swatchRow.Size = UDim2.new(1, -6, 0, 42)
+	swatchRow.Size = UDim2.new(1, -6, 0, 74)
 	swatchRow.LayoutOrder = nextOrder()
 	swatchRow.Parent = setPage
 	styleCard(swatchRow)
 
 	for i = 1, #CFG.ui.presets do
-		local c = CFG.ui.presets[i]
+		local pair = CFG.ui.presets[i]
+		local col = (i - 1) % 4
+		local rowIdx = math.floor((i - 1) / 4)
 		local sw = Instance.new("TextButton")
-		sw.Size = UDim2.fromOffset(26, 26)
-		sw.Position = UDim2.fromOffset(10 + (i - 1) * 34, 8)
-		sw.BackgroundColor3 = c
+		sw.Size = UDim2.fromOffset(78, 24)
+		sw.Position = UDim2.fromOffset(10 + col * 86, 8 + rowIdx * 30)
+		sw.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 		sw.Text = ""
 		sw.BorderSizePixel = 0
 		sw.Parent = swatchRow
 		Instance.new("UICorner", sw).CornerRadius = UDim.new(0, 6)
+		local swGrad = Instance.new("UIGradient")
+		swGrad.Color = ColorSequence.new(pair.primary, pair.secondary)
+		swGrad.Parent = sw
+
 		Util.connect(sw.MouseButton1Click, function()
 			CFG.ui.presetIndex = i
-			GUI.applyAccent(c)
+			GUI.applyAccent(pair.primary, pair.secondary)
 		end)
 	end
 
@@ -2479,7 +2580,7 @@ function GUI.build()
 	local footer = Instance.new("Frame")
 	footer.Name = "Footer"
 	footer.Size = UDim2.new(1, -24, 0, 26)
-	footer.Position = UDim2.fromOffset(12, 514)
+	footer.Position = UDim2.fromOffset(12, 518)
 	footer.BackgroundTransparency = 1
 	footer.Parent = outer
 
@@ -2526,12 +2627,12 @@ function GUI.build()
 		end
 		statsLbl.Text = string.format("FPS: %.0f | Ping: %.0fms | hooks: %d | %s", State.smoothedFps, State.lastPing, Hooks.count(), ExecutorName)
 
-		local tPlr = State.activeTargetPlayer
-		if CFG.aimbot.enabled and tPlr then
-			targetLbl.Text = string.format("AIM: %s  |  SMTH: %.2f  |  FOV: %.0f", tPlr.Name, CFG.aimbot.smooth, CFG.aimbot.fov)
+		local tName = State.activeTargetLabel or (State.activeTargetPlayer and State.activeTargetPlayer.Name)
+		if CFG.aimbot.enabled and tName then
+			targetLbl.Text = string.format("LOCK: %s  |  SMTH: %.2f  |  FOV: %.0f", tName, CFG.aimbot.smooth, CFG.aimbot.fov)
 			targetLbl.TextColor3 = CFG.ui.accent
 		elseif CFG.aimbot.enabled then
-			targetLbl.Text = string.format("AIM: SCANNING  |  SMTH: %.2f  |  FOV: %.0f", CFG.aimbot.smooth, CFG.aimbot.fov)
+			targetLbl.Text = string.format("1V1/2V2/5V5 AIM: SCANNING  |  SMTH: %.2f", CFG.aimbot.smooth)
 			targetLbl.TextColor3 = Color3.fromRGB(165, 178, 202)
 		else
 			targetLbl.Text = "AIM: OFF"
@@ -2617,6 +2718,7 @@ Util.connect(UserInputService.InputEnded, function(input)
 	if input.UserInputType == CFG.aimbot.key or input.KeyCode == CFG.aimbot.key then
 		State.holdingAim = false
 		State.activeTargetPlayer = nil
+		State.activeTargetLabel = nil
 		State.activeTargetPart = nil
 		State.desiredAimPos = nil
 	end
