@@ -1,4 +1,4 @@
--- PUFFHUB | Roblox / Luau | Rivals Client Suite (Close/Long Aimbot + 0-100 Strength + Touch Passkey + Rich ESP + Multi-FX UI)
+-- PUFFHUB | Roblox / Luau | Rivals Client Suite (Clean Shooting + Sticky Close/Long Aimbot + 0-100 Strength + Touch Passkey)
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -72,15 +72,15 @@ end
 local CFG = {
 	aimbot = {
 		enabled = true,
+		stickyLock = true,
+		assistWhileFiring = true,
 		ignoreTeammates = true,
 		visibleCheck = false,
-		visInterval = 0.08,
-		silentEnabled = true,
-		silentFov = 175,
-		fov = 210,
-		strength = 85, -- 0 to 100
-		smooth = 0.45,
-		maxDist = 2500, -- covers close range and long range
+		visInterval = 0.06,
+		fov = 220,
+		strength = 90, -- 0 to 100
+		smooth = 0.55,
+		maxDist = 2500,
 		hitbox = "Head",
 		key = Enum.UserInputType.MouseButton2,
 	},
@@ -109,8 +109,8 @@ local CFG = {
 		flyKey = Enum.KeyCode.F,
 	},
 	remote = {
-		enabled = true,
-		teammateGuard = true,
+		enabled = false, -- disabled by default so firing/shooting never bugs out
+		teammateGuard = false,
 		hooks = {},
 	},
 	skins = {
@@ -216,14 +216,15 @@ RAY_PARAMS.FilterDescendantsInstances = RAY_FILTER
 local State = {
 	unloaded = false,
 	holdingAim = false,
+	firingActive = false,
 	touchPasskeyActive = false,
 	activeTouches = {},
 	activeTargetPlayer = nil,
 	activeTargetLabel = nil,
+	activeTargetModel = nil,
 	activeTargetPart = nil,
+	lastLockTime = 0,
 	desiredAimPos = nil,
-	silentTargetPlayer = nil,
-	silentTargetPart = nil,
 	lastRefresh = 0,
 	lastPing = 0,
 	uiClock = 0,
@@ -270,16 +271,9 @@ local function matchesConfiguredKey(input)
 		return false
 	end
 	if k.EnumType == Enum.UserInputType then
-		if input.UserInputType == k then
-			return true
-		end
-		if k == Enum.UserInputType.Touch and input.UserInputType == Enum.UserInputType.Touch then
-			return true
-		end
+		return input.UserInputType == k
 	elseif k.EnumType == Enum.KeyCode then
-		if input.KeyCode == k then
-			return true
-		end
+		return input.KeyCode == k
 	end
 	return false
 end
@@ -730,7 +724,7 @@ end
 
 function Util.refreshAllPlayers(force)
 	local now = os.clock()
-	if not force and (now - State.lastRefresh) < 0.4 then
+	if not force and (now - State.lastRefresh) < 0.35 then
 		return
 	end
 	State.lastRefresh = now
@@ -770,7 +764,7 @@ function Util.refreshAllPlayers(force)
 end
 
 -- ============================================================================
--- CLOSE & LONG RANGE AIMBOT (0-100 STRENGTH), TOUCH PASSKEY & SILENT AIM
+-- STICKY CLOSE & LONG RANGE AIMBOT (0-100 STRENGTH) & TOUCH PASSKEY
 -- ============================================================================
 local function pickPartFromCharacter(model)
 	if not model then
@@ -817,8 +811,11 @@ local function checkVisibilityToPart(targetChar, origin, targetPos, rec, now)
 	return vis
 end
 
-local function isAimKeyDown()
+local function isAimEngaged()
 	if State.holdingAim or State.touchPasskeyActive then
+		return true
+	end
+	if CFG.aimbot.assistWhileFiring and State.firingActive then
 		return true
 	end
 	local k = CFG.aimbot.key
@@ -842,13 +839,12 @@ function Aimbot.scanTargets()
 	if State.unloaded then
 		return
 	end
-	if not CFG.aimbot.enabled and not CFG.aimbot.silentEnabled then
+	if not CFG.aimbot.enabled then
 		State.activeTargetPlayer = nil
 		State.activeTargetLabel = nil
+		State.activeTargetModel = nil
 		State.activeTargetPart = nil
 		State.desiredAimPos = nil
-		State.silentTargetPlayer = nil
-		State.silentTargetPart = nil
 		return
 	end
 
@@ -867,20 +863,15 @@ function Aimbot.scanTargets()
 	local maxDist = CFG.aimbot.maxDist
 	local maxDistSq = maxDist * maxDist
 	local aimFov = CFG.aimbot.fov
-	local silentFov = CFG.aimbot.silentFov
-	local silentFovSq = silentFov * silentFov
 	local leadSec = math.clamp(State.lastPing * 0.001, 0, 0.25)
 	local now = os.clock()
 
-	local bestAimScoreSq = math.huge
-	local bestAimPart = nil
-	local bestAimPlr = nil
-	local bestAimLabel = nil
-	local bestAimTarget = nil
-
-	local bestSilentScoreSq = math.huge
-	local bestSilentPart = nil
-	local bestSilentPlr = nil
+	local bestScore = math.huge
+	local bestPart = nil
+	local bestPlr = nil
+	local bestModel = nil
+	local bestLabel = nil
+	local bestTarget = nil
 
 	local function evaluateCandidate(model, plr, rec, labelName, isMate)
 		if CFG.aimbot.ignoreTeammates and isMate then
@@ -906,10 +897,12 @@ function Aimbot.scanTargets()
 		end
 
 		local distStuds = dSq ^ 0.5
-		-- Close-range FOV expansion so targets within 28 studs are reliably caught
-		local closeBoost = (distStuds < 28) and (1.45 - (distStuds / 28) * 0.45) or 1.0
-		local effAimFov = aimFov * closeBoost
-		local effAimFovSq = effAimFov * effAimFov
+		-- Close-range FOV boost (< 32 studs) + sticky bonus for current locked target
+		local closeBoost = (distStuds < 32) and (1.55 - (distStuds / 32) * 0.55) or 1.0
+		local isCurrentSticky = CFG.aimbot.stickyLock and (model == State.activeTargetModel) and ((now - State.lastLockTime) < 0.28)
+		local stickyBoost = isCurrentSticky and 1.35 or 1.0
+		local effFov = aimFov * closeBoost * stickyBoost
+		local effFovSq = effFov * effFov
 
 		local sp, onScreen = CAM:WorldToViewportPoint(pPos)
 		if not (onScreen and sp.Z > 0 and isFiniteNumber(sp.X) and isFiniteNumber(sp.Y)) then
@@ -919,6 +912,9 @@ function Aimbot.scanTargets()
 		local sx = sp.X - cx
 		local sy = sp.Y - cy
 		local sDistSq = sx * sx + sy * sy
+		if sDistSq > effFovSq then
+			return
+		end
 
 		if not checkVisibilityToPart(model, camPos, pPos, rec, now) then
 			return
@@ -928,25 +924,22 @@ function Aimbot.scanTargets()
 		if not isFiniteVec3(vel) or vel.Magnitude > 220 then
 			vel = VEC3_ZERO
 		end
-		-- Slight velocity lead scaling: stronger on distant targets, tighter at point-blank
-		local distScale = math.clamp(distStuds / 120, 0.35, 1.35)
+		-- Lead scales smoothly with distance so long-range strafes stay tracked
+		local distLeadFactor = math.clamp(distStuds / 95, 0.25, 1.55)
 		local predPos = Vector3.new(
-			pPos.X + vel.X * leadSec * distScale,
-			pPos.Y + vel.Y * leadSec * distScale,
-			pPos.Z + vel.Z * leadSec * distScale
+			pPos.X + vel.X * leadSec * distLeadFactor,
+			pPos.Y + vel.Y * leadSec * distLeadFactor,
+			pPos.Z + vel.Z * leadSec * distLeadFactor
 		)
 
-		if CFG.aimbot.enabled and sDistSq <= effAimFovSq and sDistSq < bestAimScoreSq then
-			bestAimScoreSq = sDistSq
-			bestAimPart = part
-			bestAimPlr = plr
-			bestAimLabel = labelName
-			bestAimTarget = predPos
-		end
-		if CFG.aimbot.silentEnabled and sDistSq <= silentFovSq and sDistSq < bestSilentScoreSq then
-			bestSilentScoreSq = sDistSq
-			bestSilentPart = part
-			bestSilentPlr = plr
+		local score = sDistSq * (isCurrentSticky and 0.65 or 1.0)
+		if score < bestScore then
+			bestScore = score
+			bestPart = part
+			bestPlr = plr
+			bestModel = model
+			bestLabel = labelName
+			bestTarget = predPos
 		end
 	end
 
@@ -976,24 +969,24 @@ function Aimbot.scanTargets()
 		end
 	end
 
-	State.silentTargetPlayer = bestSilentPlr
-	State.silentTargetPart = bestSilentPart
-
-	if CFG.aimbot.enabled and bestAimPart and bestAimTarget then
-		State.activeTargetPlayer = bestAimPlr
-		State.activeTargetLabel = bestAimLabel
-		State.activeTargetPart = bestAimPart
-		State.desiredAimPos = bestAimTarget
-	else
+	if bestPart and bestTarget then
+		State.activeTargetPlayer = bestPlr
+		State.activeTargetLabel = bestLabel
+		State.activeTargetModel = bestModel
+		State.activeTargetPart = bestPart
+		State.lastLockTime = now
+		State.desiredAimPos = bestTarget
+	elseif not (CFG.aimbot.stickyLock and State.activeTargetModel and ((now - State.lastLockTime) < 0.14)) then
 		State.activeTargetPlayer = nil
 		State.activeTargetLabel = nil
+		State.activeTargetModel = nil
 		State.activeTargetPart = nil
 		State.desiredAimPos = nil
 	end
 end
 
 function Aimbot.applyCameraStep(dt)
-	if State.unloaded or not CFG.aimbot.enabled or not isAimKeyDown() then
+	if State.unloaded or not CFG.aimbot.enabled or not isAimEngaged() then
 		return
 	end
 
@@ -1014,20 +1007,24 @@ function Aimbot.applyCameraStep(dt)
 	end
 	local curCF = CAM.CFrame
 	local origin = curCF.Position
-	if not isFiniteVec3(origin) or (targetPos - origin).Magnitude < 1e-4 then
+	local deltaVec = targetPos - origin
+	local distStuds = deltaVec.Magnitude
+	if not isFiniteVec3(origin) or distStuds < 1e-4 then
 		return
 	end
 
 	local goalCF = CFrame.lookAt(origin, targetPos)
 	local stepDt = math.clamp(dt or (1 / 60), 1 / 240, 0.1)
 
-	-- Strength 100 + high smooth gives hard lock; lower strength scales pull smoothly
+	-- Dynamic range response: slightly snappier up close (<25 studs), steadier at long range (>150 studs)
+	local rangeFactor = (distStuds < 25) and 1.25 or ((distStuds > 150) and 0.85 or 1.0)
 	local sm = math.clamp(CFG.aimbot.smooth, 0.05, 1.0)
+
 	local alpha
 	if str01 >= 0.99 and sm >= 0.95 then
 		alpha = 1
 	else
-		local baseRate = (3.0 + sm * 34.0) * (0.15 + str01 * 1.85)
+		local baseRate = (4.5 + sm * 38.0) * (0.12 + str01 * 1.95) * rangeFactor
 		alpha = math.clamp(1 - math.exp(-baseRate * stepDt), 0.01, str01)
 	end
 
@@ -1356,69 +1353,13 @@ function Movement.tick()
 end
 
 -- ============================================================================
--- AIMBOT-SILENT, REMOTE-ARGREWRITE & DAMAGE GUARD
+-- SAFE REMOTE HOOKS (OPT-IN ONLY; NEVER BREAKS NORMAL SHOOTING/DAMAGE)
 -- ============================================================================
 local function isWeaponRemoteName(name)
 	return string.find(name, "Fire") ~= nil
 		or string.find(name, "Shoot") ~= nil
 		or string.find(name, "Attack") ~= nil
 		or string.find(name, "Weapon") ~= nil
-end
-
-function Remote.scanWeaponRemotes()
-	local found = {}
-	local function scanNode(node)
-		local children = node:GetChildren()
-		for i = 1, #children do
-			local ch = children[i]
-			if ch:IsA("RemoteEvent") and isWeaponRemoteName(ch.Name) then
-				local anc = ch.Parent
-				while anc and anc ~= ReplicatedStorage do
-					if anc:IsA("Tool") then
-						table.insert(found, ch)
-						break
-					end
-					anc = anc.Parent
-				end
-			end
-			scanNode(ch)
-		end
-	end
-	pcall(scanNode, ReplicatedStorage)
-	return found
-end
-
-function Remote.bindMeleeGuards()
-	local function hookTool(tool)
-		if not tool:IsA("Tool") then
-			return
-		end
-		local conn = tool.Activated:Connect(function()
-			if State.unloaded or not CFG.remote.teammateGuard then
-				return
-			end
-			local plr = State.activeTargetPlayer or State.silentTargetPlayer
-			if plr and State.playerRecords[plr] and State.playerRecords[plr].isTeammate then
-				Toast.push("[PUFFHUB] teammate guard")
-			end
-		end)
-		table.insert(State.connections, conn)
-		Hooks.push(function()
-			pcall(function() conn:Disconnect() end)
-		end)
-	end
-
-	if LP.Character then
-		for _, item in ipairs(LP.Character:GetChildren()) do
-			hookTool(item)
-		end
-	end
-	local bp = LP:FindFirstChildOfClass("Backpack")
-	if bp then
-		for _, item in ipairs(bp:GetChildren()) do
-			hookTool(item)
-		end
-	end
 end
 
 function Remote.installHooks()
@@ -1457,18 +1398,6 @@ function Remote.installHooks()
 			end
 		end
 
-		if method == "Raycast" and self == Workspace and CFG.aimbot.silentEnabled then
-			local tPart = State.silentTargetPart
-			local tPlr = State.silentTargetPlayer
-			local tRec = tPlr and State.playerRecords[tPlr]
-			if tPart and tPart.Parent and not (CFG.aimbot.ignoreTeammates and tRec and tRec.isTeammate) then
-				local origin, dir, params = ...
-				if typeof(origin) == "Vector3" and typeof(dir) == "Vector3" and isFiniteVec3(tPart.Position) then
-					return orig(self, origin, (tPart.Position - origin), params)
-				end
-			end
-		end
-
 		return orig(self, ...)
 	end)
 
@@ -1488,47 +1417,6 @@ function Remote.installHooks()
 			end)
 		end)
 	end
-
-	local remotes = Remote.scanWeaponRemotes()
-	for i = 1, #remotes do
-		local rem = remotes[i]
-		local fireFn = rem.FireServer
-		if type(fireFn) == "function" then
-			local hookOk, oldFn = pcall(H.hookfunction, fireFn, H.newcclosure(function(inst, ...)
-				if State.unloaded then
-					return oldFn(inst, ...)
-				end
-				if CFG.remote.teammateGuard then
-					local firstArg = select(1, ...)
-					local resolvedPlr = Util.resolvePlayerFromArg(firstArg)
-					if resolvedPlr and State.playerRecords[resolvedPlr] and State.playerRecords[resolvedPlr].isTeammate then
-						Toast.push("[PUFFHUB] teammate guard")
-						return nil
-					end
-				end
-				if CFG.aimbot.silentEnabled then
-					local tPart = State.silentTargetPart
-					local tPlr = State.silentTargetPlayer
-					local tRec = tPlr and State.playerRecords[tPlr]
-					if tPart and tPart.Parent and not (CFG.aimbot.ignoreTeammates and tRec and tRec.isTeammate) then
-						local arg1 = select(1, ...)
-						if typeof(arg1) == "Vector3" and isFiniteVec3(tPart.Position) then
-							local rest = { select(2, ...) }
-							return oldFn(inst, tPart.Position, table.unpack(rest))
-						end
-					end
-				end
-				return oldFn(inst, ...)
-			end))
-			if hookOk and type(oldFn) == "function" then
-				Hooks.push(function()
-					pcall(H.hookfunction, fireFn, oldFn)
-				end)
-			end
-		end
-	end
-
-	Remote.bindMeleeGuards()
 end
 
 -- ============================================================================
@@ -1961,7 +1849,6 @@ function GUI.build()
 	borderGrad.Parent = outerStroke
 	table.insert(AccentElements.gradients, borderGrad)
 
-	-- Ambient top glow strip inside panel
 	local topGlow = Instance.new("Frame")
 	topGlow.Name = "TopGlow"
 	topGlow.Size = UDim2.new(1, -24, 0, 2)
@@ -1991,7 +1878,6 @@ function GUI.build()
 	shadow.ZIndex = outer.ZIndex - 1
 	shadow.Parent = outer
 
-	-- Draggable open/close pill with multi-color rim
 	local pill = Instance.new("Frame")
 	pill.Name = "MinimizedPill"
 	pill.Size = UDim2.fromOffset(168, 38)
@@ -2046,7 +1932,6 @@ function GUI.build()
 	Instance.new("UICorner", pillOpenBtn).CornerRadius = UDim.new(0, 7)
 	table.insert(AccentElements.badges, pillOpenBtn)
 
-	-- Header bar
 	local header = Instance.new("Frame")
 	header.Name = "Header"
 	header.Size = UDim2.new(1, -24, 0, 42)
@@ -2189,15 +2074,16 @@ function GUI.build()
 	Util.connect(UserInputService.WindowFocusReleased, function()
 		activeDragTarget = nil
 		State.holdingAim = false
+		State.firingActive = false
 		State.touchPasskeyActive = false
 		table.clear(State.activeTouches)
 		State.activeTargetPlayer = nil
 		State.activeTargetLabel = nil
+		State.activeTargetModel = nil
 		State.activeTargetPart = nil
 		State.desiredAimPos = nil
 	end)
 
-	-- Target & Strength HUD strip right under header
 	local statusStrip = Instance.new("Frame")
 	statusStrip.Name = "TargetStrip"
 	statusStrip.Size = UDim2.new(1, -24, 0, 28)
@@ -2222,7 +2108,7 @@ function GUI.build()
 	targetLbl.TextColor3 = Color3.fromRGB(170, 185, 212)
 	targetLbl.TextXAlignment = Enum.TextXAlignment.Left
 	targetLbl.TextTruncate = Enum.TextTruncate.AtEnd
-	targetLbl.Text = "AIM: READY  |  STR: 85/100  |  TARGET: NONE"
+	targetLbl.Text = "AIM: READY  |  STR: 90/100  |  TARGET: NONE"
 	targetLbl.Parent = statusStrip
 
 	local tabBar = Instance.new("Frame")
@@ -2586,8 +2472,10 @@ function GUI.build()
 
 	-- AIM TAB
 	local aimPage = pages[1]
-	addSection(aimPage, "Close & Long Range Aimbot")
+	addSection(aimPage, "Sticky Close & Long Range Aimbot")
 	addToggle(aimPage, "Aimbot Enabled", function() return CFG.aimbot.enabled end, function(v) CFG.aimbot.enabled = v end)
+	addToggle(aimPage, "Sticky Target Lock", function() return CFG.aimbot.stickyLock end, function(v) CFG.aimbot.stickyLock = v end)
+	addToggle(aimPage, "Assist While Firing", function() return CFG.aimbot.assistWhileFiring end, function(v) CFG.aimbot.assistWhileFiring = v end)
 	addSlider(aimPage, "Aim Strength (0-100)", 0, 100, function() return CFG.aimbot.strength end, function(v) CFG.aimbot.strength = v end, "%.0f")
 	addSlider(aimPage, "Smoothness", 0.05, 1.0, function() return CFG.aimbot.smooth end, function(v) CFG.aimbot.smooth = v end, "%.2f")
 	addSlider(aimPage, "FOV Radius", 25, 500, function() return CFG.aimbot.fov end, function(v) CFG.aimbot.fov = v end, "%.0f")
@@ -2595,9 +2483,6 @@ function GUI.build()
 	addToggle(aimPage, "Ignore Teammates", function() return CFG.aimbot.ignoreTeammates end, function(v) CFG.aimbot.ignoreTeammates = v end)
 	addToggle(aimPage, "Visible Check", function() return CFG.aimbot.visibleCheck end, function(v) CFG.aimbot.visibleCheck = v end)
 	addKeybind(aimPage, "Aim / Touch Passkey", function() return CFG.aimbot.key end, function(v) CFG.aimbot.key = v end)
-	addSection(aimPage, "Silent Aim")
-	addToggle(aimPage, "Silent Aim", function() return CFG.aimbot.silentEnabled end, function(v) CFG.aimbot.silentEnabled = v end)
-	addSlider(aimPage, "Silent FOV", 25, 450, function() return CFG.aimbot.silentFov end, function(v) CFG.aimbot.silentFov = v end, "%.0f")
 
 	-- ESP TAB
 	local espPage = pages[2]
@@ -2642,7 +2527,7 @@ function GUI.build()
 
 	-- REMOTE TAB
 	local remPage = pages[4]
-	addSection(remPage, "Remotes & Guards")
+	addSection(remPage, "Remotes & Guards (Safe Off by Default)")
 	addToggle(remPage, "Arg Rewrite", function() return CFG.remote.enabled end, function(v) CFG.remote.enabled = v end)
 	addToggle(remPage, "Teammate Guard", function() return CFG.remote.teammateGuard end, function(v) CFG.remote.teammateGuard = v end)
 
@@ -2830,6 +2715,9 @@ Util.connect(UserInputService.InputBegan, function(input)
 	if State.unloaded then
 		return
 	end
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		State.firingActive = true
+	end
 	if input.UserInputType == Enum.UserInputType.Touch then
 		State.activeTouches[input] = true
 		if CFG.aimbot.key == Enum.UserInputType.Touch then
@@ -2858,6 +2746,9 @@ Util.connect(UserInputService.InputBegan, function(input)
 end)
 
 Util.connect(UserInputService.InputEnded, function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		State.firingActive = false
+	end
 	if input.UserInputType == Enum.UserInputType.Touch then
 		State.activeTouches[input] = nil
 		local anyTouch = false
@@ -2871,10 +2762,13 @@ Util.connect(UserInputService.InputEnded, function(input)
 	end
 	if matchesConfiguredKey(input) then
 		State.holdingAim = false
-		State.activeTargetPlayer = nil
-		State.activeTargetLabel = nil
-		State.activeTargetPart = nil
-		State.desiredAimPos = nil
+		if not CFG.aimbot.stickyLock then
+			State.activeTargetPlayer = nil
+			State.activeTargetLabel = nil
+			State.activeTargetModel = nil
+			State.activeTargetPart = nil
+			State.desiredAimPos = nil
+		end
 	end
 end)
 
@@ -2931,6 +2825,7 @@ GENV.PUFFHUB_UNLOAD = function()
 	end
 	State.unloaded = true
 	State.holdingAim = false
+	State.firingActive = false
 	State.touchPasskeyActive = false
 	table.clear(State.activeTouches)
 	State.desiredAimPos = nil
