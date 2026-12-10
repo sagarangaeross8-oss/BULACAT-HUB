@@ -1,4 +1,4 @@
--- PUFFHUB | Roblox / Luau | Phone (Touch) + PC (Mouse/Key) + Auto Aim + Head Lock + 0-100 Strength
+-- PUFFHUB | Roblox / Luau | Close + Long Range Head Aimbot + Spam-Fire Safe + Full Working ESP + Phone & PC
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -72,15 +72,17 @@ end
 local CFG = {
 	aimbot = {
 		enabled = true,
-		autoAim = true, -- works automatically on both phone & PC without holding a key
+		autoAim = true,
+		longRangeBoost = true,
+		spamSafeFire = true,
 		stickyLock = true,
 		assistWhileFiring = true,
 		ignoreTeammates = true,
 		visibleCheck = false,
 		visInterval = 0.08,
-		fov = 220,
-		strength = 90, -- 0 to 100
-		smooth = 0.55,
+		fov = 240,
+		strength = 92, -- 0 to 100
+		smooth = 0.65,
 		maxDist = 2500,
 		hitbox = "Head",
 		key = Enum.UserInputType.MouseButton2,
@@ -92,7 +94,7 @@ local CFG = {
 		names = true,
 		distance = true,
 		healthBar = true,
-		tracers = false,
+		tracers = true,
 		skeleton = true,
 		highlight = true,
 		throughWalls = true,
@@ -221,6 +223,7 @@ local State = {
 	unloaded = false,
 	holdingAim = false,
 	firingActive = false,
+	lastFireTime = 0,
 	touchPasskeyActive = false,
 	activeTouches = {},
 	activeTargetPlayer = nil,
@@ -308,9 +311,16 @@ function Util.newDrawing(kind)
 	if not DrawingAvailable then
 		return nil
 	end
-	local obj = Drawing.new(kind)
-	obj.Visible = false
-	return obj
+	local ok, obj = pcall(function()
+		return Drawing.new(kind)
+	end)
+	if ok and obj then
+		pcall(function()
+			obj.Visible = false
+		end)
+		return obj
+	end
+	return nil
 end
 
 function Util.getPingMs()
@@ -364,7 +374,11 @@ end
 
 function Util.buildBonePairs(character)
 	local out = {}
-	local pairsList = character:FindFirstChild("UpperTorso") and R15_BONE_PAIRS or R6_BONE_PAIRS
+	if not character then
+		return out
+	end
+	local hasR15 = character:FindFirstChild("UpperTorso") ~= nil or character:FindFirstChild("LeftLowerArm") ~= nil
+	local pairsList = hasR15 and R15_BONE_PAIRS or R6_BONE_PAIRS
 	for i = 1, #pairsList do
 		local pair = pairsList[i]
 		local p0 = character:FindFirstChild(pair[1])
@@ -415,7 +429,7 @@ end
 -- TEAM CLASSIFICATION & HIGHLIGHT POOLING
 -- ============================================================================
 function Team.ensureHighlight(rec)
-	if rec.highlight then
+	if rec.highlight and rec.highlight.Parent then
 		return rec.highlight
 	end
 	local char = rec.character
@@ -500,15 +514,16 @@ function Team.classifyPlayer(plr, rec)
 		end
 	end
 
-	if CFG.esp.highlight and rec.character and rec.character.Parent then
+	if CFG.esp.enabled and CFG.esp.highlight and rec.character and rec.character.Parent then
 		local hl = Team.ensureHighlight(rec)
 		if hl then
+			hl.Enabled = true
 			hl.FillColor = color
 			hl.OutlineColor = color
 			hl.DepthMode = CFG.esp.throughWalls and Enum.HighlightDepthMode.AlwaysOnTop or Enum.HighlightDepthMode.Occluded
 		end
-	else
-		Team.destroyHighlight(rec)
+	elseif rec.highlight then
+		rec.highlight.Enabled = false
 	end
 end
 
@@ -548,7 +563,7 @@ function Esp.createPoolForRecord(rec)
 	for i = 1, 16 do
 		local line = Util.newDrawing("Line")
 		if line then
-			line.Thickness = 1.5
+			line.Thickness = 1.6
 		end
 		bones[i] = line
 		bFrom[i] = VEC2_ZERO
@@ -557,7 +572,7 @@ function Esp.createPoolForRecord(rec)
 
 	local box = Util.newDrawing("Square")
 	if box then
-		box.Thickness = 1.5
+		box.Thickness = 1.6
 		box.Filled = false
 	end
 
@@ -590,7 +605,7 @@ function Esp.createPoolForRecord(rec)
 
 	local tracer = Util.newDrawing("Line")
 	if tracer then
-		tracer.Thickness = 1.3
+		tracer.Thickness = 1.4
 	end
 
 	rec.esp = {
@@ -630,6 +645,18 @@ function Esp.hideRecordDrawings(rec)
 	for i = 1, #bones do
 		if bones[i] then
 			bones[i].Visible = false
+		end
+	end
+end
+
+function Esp.syncAllVisuals()
+	for plr, rec in pairs(State.playerRecords) do
+		if rec.character and #rec.bonePairs == 0 then
+			rec.bonePairs = Util.buildBonePairs(rec.character)
+		end
+		Team.classifyPlayer(plr, rec)
+		if not CFG.esp.enabled then
+			Esp.hideRecordDrawings(rec)
 		end
 	end
 end
@@ -710,6 +737,16 @@ function Util.addPlayerRecord(plr)
 	local charConn = plr.CharacterAdded:Connect(function(char)
 		Util.refreshCharacterRecord(plr, rec, char)
 	end)
+	local childAddedConn = plr.CharacterAdded:Connect(function(char)
+		task.defer(function()
+			if State.playerRecords[plr] == rec and rec.character == char then
+				if not rec.head then rec.head = char:FindFirstChild("Head") end
+				if not rec.root then rec.root = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChildWhichIsA("BasePart") end
+				if #rec.bonePairs == 0 then rec.bonePairs = Util.buildBonePairs(char) end
+				Team.classifyPlayer(plr, rec)
+			end
+		end)
+	end)
 	local removingConn = plr.CharacterRemoving:Connect(function()
 		Team.destroyHighlight(rec)
 		Esp.hideRecordDrawings(rec)
@@ -721,6 +758,7 @@ function Util.addPlayerRecord(plr)
 		rec.bonePairs = {}
 	end)
 	table.insert(rec.conns, charConn)
+	table.insert(rec.conns, childAddedConn)
 	table.insert(rec.conns, removingConn)
 
 	if plr.Character then
@@ -744,7 +782,7 @@ end
 
 function Util.refreshAllPlayers(force)
 	local now = os.clock()
-	if not force and (now - State.lastRefresh) < 0.5 then
+	if not force and (now - State.lastRefresh) < 0.45 then
 		return
 	end
 	State.lastRefresh = now
@@ -776,7 +814,10 @@ function Util.refreshAllPlayers(force)
 			end
 			if resolvedChar ~= rec.character then
 				Util.refreshCharacterRecord(plr, rec, resolvedChar)
-			elseif rec.dirty then
+			elseif resolvedChar and #rec.bonePairs == 0 then
+				rec.bonePairs = Util.buildBonePairs(resolvedChar)
+			end
+			if rec.dirty then
 				Team.classifyPlayer(plr, rec)
 			end
 		end
@@ -784,17 +825,18 @@ function Util.refreshAllPlayers(force)
 end
 
 -- ============================================================================
--- PHONE + PC + AUTO AIMBOT (ALWAYS-HEAD, NO SNAP BUG)
+-- CLOSE + LONG RANGE ALWAYS-HEAD AIMBOT (SPAM-FIRE SAFE)
 -- ============================================================================
-local function pickHeadPartFromCharacter(model)
+local function pickHeadPartFromCharacter(model, rec)
 	if not model then
 		return nil, nil
 	end
-	local hum = model:FindFirstChildOfClass("Humanoid")
+	local hum = (rec and rec.humanoid and rec.humanoid.Parent == model) and rec.humanoid or model:FindFirstChildOfClass("Humanoid")
 	if not hum or hum.Health <= 0 then
 		return nil, nil
 	end
-	local part = model:FindFirstChild("Head")
+	local part = (rec and rec.head and rec.head.Parent == model and rec.head)
+		or model:FindFirstChild("Head")
 		or model:FindFirstChild("UpperTorso")
 		or model:FindFirstChild("Torso")
 		or model:FindFirstChild("HumanoidRootPart")
@@ -825,7 +867,10 @@ local function checkVisibilityToPart(targetChar, origin, targetPos, rec, now)
 	return vis
 end
 
-local function isAimEngaged()
+local function isAimEngaged(now)
+	if CFG.aimbot.spamSafeFire and ((now - State.lastFireTime) < 0.035) then
+		return false
+	end
 	if CFG.aimbot.autoAim and State.activeTargetPart ~= nil then
 		return true
 	end
@@ -854,7 +899,7 @@ function Aimbot.scanTargets()
 		return
 	end
 	local now = os.clock()
-	if (now - State.lastScan) < 0.01 then
+	if (now - State.lastScan) < 0.008 then
 		return
 	end
 	State.lastScan = now
@@ -899,7 +944,7 @@ function Aimbot.scanTargets()
 		if not model or model == State.lpChar or not model.Parent then
 			return
 		end
-		local part, hum = pickHeadPartFromCharacter(model)
+		local part, hum = pickHeadPartFromCharacter(model, rec)
 		if not part or not hum or not part.Parent then
 			return
 		end
@@ -916,10 +961,14 @@ function Aimbot.scanTargets()
 		end
 
 		local distStuds = dSq ^ 0.5
-		local closeBoost = (distStuds < 32) and (1.55 - (distStuds / 32) * 0.55) or 1.0
-		local isCurrentSticky = CFG.aimbot.stickyLock and (model == State.activeTargetModel) and ((now - State.lastLockTime) < 0.28)
+		local closeBoost = (distStuds < 35) and (1.50 - (distStuds / 35) * 0.50) or 1.0
+		local longRangeScale = 1.0
+		if CFG.aimbot.longRangeBoost and distStuds > 75 then
+			longRangeScale = math.clamp(1.0 + ((distStuds - 75) / 260) * 0.85, 1.0, 1.85)
+		end
+		local isCurrentSticky = CFG.aimbot.stickyLock and (model == State.activeTargetModel) and ((now - State.lastLockTime) < 0.35)
 		local stickyBoost = isCurrentSticky and 1.35 or 1.0
-		local effFov = aimFov * closeBoost * stickyBoost
+		local effFov = aimFov * closeBoost * longRangeScale * stickyBoost
 		local effFovSq = effFov * effFov
 
 		local sp, onScreen = CAM:WorldToViewportPoint(pPos)
@@ -939,17 +988,18 @@ function Aimbot.scanTargets()
 		end
 
 		local vel = part.AssemblyLinearVelocity
-		if not isFiniteVec3(vel) or vel.Magnitude > 220 then
+		if not isFiniteVec3(vel) or vel.Magnitude > 240 then
 			vel = VEC3_ZERO
 		end
-		local distLeadFactor = math.clamp(distStuds / 95, 0.25, 1.55)
+		local distLeadFactor = math.clamp(distStuds / 85, 0.25, 1.85)
 		local predPos = Vector3.new(
 			pPos.X + vel.X * leadSec * distLeadFactor,
 			pPos.Y + vel.Y * leadSec * distLeadFactor,
 			pPos.Z + vel.Z * leadSec * distLeadFactor
 		)
 
-		local score = sDistSq * (isCurrentSticky and 0.65 or 1.0)
+		local distWeight = (CFG.aimbot.longRangeBoost and distStuds > 90) and 0.82 or 1.0
+		local score = sDistSq * distWeight * (isCurrentSticky and 0.62 or 1.0)
 		if score < bestScore then
 			bestScore = score
 			bestPart = part
@@ -974,7 +1024,7 @@ function Aimbot.scanTargets()
 		State.activeTargetPart = bestPart
 		State.lastLockTime = now
 		State.desiredAimPos = bestTarget
-	elseif not (CFG.aimbot.stickyLock and State.activeTargetModel and ((now - State.lastLockTime) < 0.14)) then
+	elseif not (CFG.aimbot.stickyLock and State.activeTargetModel and ((now - State.lastLockTime) < 0.16)) then
 		State.activeTargetPlayer = nil
 		State.activeTargetLabel = nil
 		State.activeTargetModel = nil
@@ -984,7 +1034,8 @@ function Aimbot.scanTargets()
 end
 
 function Aimbot.applyCameraStep(dt)
-	if State.unloaded or not CFG.aimbot.enabled or not isAimEngaged() then
+	local now = os.clock()
+	if State.unloaded or not CFG.aimbot.enabled or not isAimEngaged(now) then
 		return
 	end
 
@@ -1014,12 +1065,16 @@ function Aimbot.applyCameraStep(dt)
 	local goalCF = CFrame.lookAt(origin, targetPos)
 	local stepDt = math.clamp(dt or (1 / 60), 1 / 240, 0.1)
 
-	local rangeFactor = (distStuds < 25) and 1.25 or ((distStuds > 150) and 0.85 or 1.0)
-	local sm = math.clamp(CFG.aimbot.smooth, 0.05, 1.0)
+	local rangeFactor = 1.0
+	if distStuds < 28 then
+		rangeFactor = 1.25
+	elseif CFG.aimbot.longRangeBoost and distStuds > 80 then
+		rangeFactor = math.clamp(1.0 + ((distStuds - 80) / 220) * 0.65, 1.0, 1.65)
+	end
 
-	-- Bounded per-frame step preserves hit/damage registration at 100 strength on both phone and PC
-	local maxAlpha = math.clamp(0.15 + str01 * 0.70, 0.05, 0.85)
-	local baseRate = (5.0 + sm * 36.0) * (0.15 + str01 * 2.10) * rangeFactor
+	local sm = math.clamp(CFG.aimbot.smooth, 0.05, 1.0)
+	local maxAlpha = math.clamp(0.18 + str01 * 0.68, 0.05, 0.85)
+	local baseRate = (6.0 + sm * 38.0) * (0.18 + str01 * 2.15) * rangeFactor
 	local alpha = math.clamp(1 - math.exp(-baseRate * stepDt), 0.01, maxAlpha)
 
 	CAM.CFrame = curCF:Lerp(goalCF, alpha)
@@ -1056,7 +1111,7 @@ function Esp.tick()
 	local maxDistSq = maxDist * maxDist
 
 	if State.fovCircle then
-		local showFov = CFG.aimbot.enabled or CFG.esp.fovCircle
+		local showFov = (CFG.aimbot.enabled or CFG.esp.fovCircle) and CFG.esp.fovCircle
 		if showFov then
 			State.fovCenterVec = Vector2.new(cx, cy)
 			State.fovCircle.Position = State.fovCenterVec
@@ -1071,24 +1126,34 @@ function Esp.tick()
 	if not CFG.esp.enabled then
 		for _, rec in pairs(State.playerRecords) do
 			Esp.hideRecordDrawings(rec)
+			if rec.highlight then
+				rec.highlight.Enabled = false
+			end
 		end
 		return
 	end
 
 	State.tracerFromVec = Vector2.new(cx, vpY)
 
-	for _, rec in pairs(State.playerRecords) do
+	for plr, rec in pairs(State.playerRecords) do
 		local esp = rec.esp
 		if not esp then
 			continue
 		end
 
 		local char = rec.character
-		local root = rec.root
-		local hum = rec.humanoid
+		local root = rec.root or (char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChildWhichIsA("BasePart")))
+		local hum = rec.humanoid or (char and char:FindFirstChildOfClass("Humanoid"))
 		if not char or not root or not hum or hum.Health <= 0 or not root.Parent then
 			Esp.hideRecordDrawings(rec)
+			if rec.highlight then
+				rec.highlight.Enabled = false
+			end
 			continue
+		end
+
+		if rec.dirty then
+			Team.classifyPlayer(plr, rec)
 		end
 
 		local rPos = root.Position
@@ -1098,10 +1163,23 @@ function Esp.tick()
 		local dSq = dx * dx + dy * dy + dz * dz
 		if dSq > maxDistSq then
 			Esp.hideRecordDrawings(rec)
+			if rec.highlight then
+				rec.highlight.Enabled = false
+			end
 			continue
 		end
 
-		local head = rec.head
+		if CFG.esp.highlight then
+			local hl = Team.ensureHighlight(rec)
+			if hl then
+				hl.Enabled = true
+				hl.DepthMode = CFG.esp.throughWalls and Enum.HighlightDepthMode.AlwaysOnTop or Enum.HighlightDepthMode.Occluded
+			end
+		elseif rec.highlight then
+			rec.highlight.Enabled = false
+		end
+
+		local head = rec.head or char:FindFirstChild("Head")
 		local topWorld = head and (head.Position + Vector3.new(0, head.Size.Y * 0.65, 0)) or (rPos + Vector3.new(0, 2.2, 0))
 		local botWorld = Vector3.new(rPos.X, rPos.Y - 2.6, rPos.Z)
 
@@ -1183,6 +1261,9 @@ function Esp.tick()
 		end
 
 		if CFG.esp.skeleton then
+			if #rec.bonePairs == 0 then
+				rec.bonePairs = Util.buildBonePairs(char)
+			end
 			local bonePairs = rec.bonePairs
 			local lines = esp.bones
 			for i = 1, #lines do
@@ -2089,7 +2170,7 @@ function GUI.build()
 	targetLbl.TextColor3 = Color3.fromRGB(170, 185, 212)
 	targetLbl.TextXAlignment = Enum.TextXAlignment.Left
 	targetLbl.TextTruncate = Enum.TextTruncate.AtEnd
-	targetLbl.Text = "AIM: AUTO + HEAD  |  STR: 90/100  |  TARGET: NONE"
+	targetLbl.Text = "AIM: CLOSE + LONG HEAD  |  STR: 92/100"
 	targetLbl.Parent = statusStrip
 
 	local tabBar = Instance.new("Frame")
@@ -2451,9 +2532,11 @@ function GUI.build()
 
 	-- AIM TAB
 	local aimPage = pages[1]
-	addSection(aimPage, "Phone + PC + Auto Head Aimbot")
+	addSection(aimPage, "Close + Long Range Head Aimbot")
 	addToggle(aimPage, "Aimbot Enabled", function() return CFG.aimbot.enabled end, function(v) CFG.aimbot.enabled = v end)
 	addToggle(aimPage, "Auto Aim (Phone + PC)", function() return CFG.aimbot.autoAim end, function(v) CFG.aimbot.autoAim = v end)
+	addToggle(aimPage, "Long Range Precision", function() return CFG.aimbot.longRangeBoost end, function(v) CFG.aimbot.longRangeBoost = v end)
+	addToggle(aimPage, "Spam-Fire Safe", function() return CFG.aimbot.spamSafeFire end, function(v) CFG.aimbot.spamSafeFire = v end)
 	addToggle(aimPage, "Sticky Target Lock", function() return CFG.aimbot.stickyLock end, function(v) CFG.aimbot.stickyLock = v end)
 	addToggle(aimPage, "Assist While Firing", function() return CFG.aimbot.assistWhileFiring end, function(v) CFG.aimbot.assistWhileFiring = v end)
 	addSlider(aimPage, "Aim Strength (0-100)", 0, 100, function() return CFG.aimbot.strength end, function(v) CFG.aimbot.strength = v end, "%.0f")
@@ -2467,25 +2550,38 @@ function GUI.build()
 	-- ESP TAB
 	local espPage = pages[2]
 	addSection(espPage, "Visuals & Overlays")
-	addToggle(espPage, "ESP Enabled", function() return CFG.esp.enabled end, function(v) CFG.esp.enabled = v end)
-	addToggle(espPage, "FOV Circle", function() return CFG.esp.fovCircle end, function(v) CFG.esp.fovCircle = v end)
+	addToggle(espPage, "ESP Enabled", function() return CFG.esp.enabled end, function(v)
+		CFG.esp.enabled = v
+		Esp.syncAllVisuals()
+	end)
+	addToggle(espPage, "FOV Circle", function() return CFG.esp.fovCircle end, function(v)
+		CFG.esp.fovCircle = v
+		if State.fovCircle and not v then
+			State.fovCircle.Visible = false
+		end
+	end)
 	addToggle(espPage, "Boxes", function() return CFG.esp.boxes end, function(v) CFG.esp.boxes = v end)
 	addToggle(espPage, "Names", function() return CFG.esp.names end, function(v) CFG.esp.names = v end)
 	addToggle(espPage, "Distance", function() return CFG.esp.distance end, function(v) CFG.esp.distance = v end)
 	addToggle(espPage, "Health Bar", function() return CFG.esp.healthBar end, function(v) CFG.esp.healthBar = v end)
-	addToggle(espPage, "Tracers (Higher FPS Off)", function() return CFG.esp.tracers end, function(v) CFG.esp.tracers = v end)
-	addToggle(espPage, "Skeleton", function() return CFG.esp.skeleton end, function(v) CFG.esp.skeleton = v end)
+	addToggle(espPage, "Tracers", function() return CFG.esp.tracers end, function(v) CFG.esp.tracers = v end)
+	addToggle(espPage, "Skeleton", function() return CFG.esp.skeleton end, function(v)
+		CFG.esp.skeleton = v
+		if v then
+			for _, rec in pairs(State.playerRecords) do
+				if rec.character then
+					rec.bonePairs = Util.buildBonePairs(rec.character)
+				end
+			end
+		end
+	end)
 	addToggle(espPage, "Body Highlight", function() return CFG.esp.highlight end, function(v)
 		CFG.esp.highlight = v
-		for plr, rec in pairs(State.playerRecords) do
-			Team.classifyPlayer(plr, rec)
-		end
+		Esp.syncAllVisuals()
 	end)
 	addToggle(espPage, "Through Walls", function() return CFG.esp.throughWalls end, function(v)
 		CFG.esp.throughWalls = v
-		for plr, rec in pairs(State.playerRecords) do
-			Team.classifyPlayer(plr, rec)
-		end
+		Esp.syncAllVisuals()
 	end)
 
 	-- MOVE TAB
@@ -2625,7 +2721,7 @@ function GUI.build()
 
 		local tName = State.activeTargetLabel or (State.activeTargetPlayer and State.activeTargetPlayer.Name)
 		if CFG.aimbot.enabled and tName then
-			targetLbl.Text = string.format("LOCK: %s [HEAD]  |  STR: %.0f  |  FOV: %.0f", tName, CFG.aimbot.strength, CFG.aimbot.fov)
+			targetLbl.Text = string.format("LOCK: %s [HEAD]  |  STR: %.0f  |  LR:%s", tName, CFG.aimbot.strength, CFG.aimbot.longRangeBoost and "ON" or "OFF")
 			targetLbl.TextColor3 = CFG.ui.accent
 		elseif CFG.aimbot.enabled then
 			targetLbl.Text = string.format("AIM: %s + HEAD  |  STR: %.0f", CFG.aimbot.autoAim and "AUTO" or "MANUAL", CFG.aimbot.strength)
@@ -2674,6 +2770,7 @@ function Dispatcher.step(dt)
 end
 
 Dispatcher.register("AimbotScan", Aimbot.scanTargets)
+Dispatcher.register("AimbotCamera", Aimbot.applyCameraStep)
 Dispatcher.register("Esp", Esp.tick)
 Dispatcher.register("Movement", Movement.tick)
 Dispatcher.register("Stats", function(dt)
@@ -2691,9 +2788,13 @@ Util.connect(UserInputService.InputBegan, function(input)
 	end
 	if input.UserInputType == Enum.UserInputType.MouseButton1 then
 		State.firingActive = true
+		State.lastFireTime = os.clock()
 	end
 	if input.UserInputType == Enum.UserInputType.Touch then
 		State.activeTouches[input] = true
+		if CFG.aimbot.assistWhileFiring then
+			State.lastFireTime = os.clock()
+		end
 		if CFG.aimbot.key == Enum.UserInputType.Touch then
 			State.touchPasskeyActive = true
 		end
@@ -2794,10 +2895,6 @@ GENV.PUFFHUB_UNLOAD = function()
 	table.clear(State.activeTouches)
 	State.desiredAimPos = nil
 
-	pcall(function()
-		RunService:UnbindFromRenderStep("PUFFHUB_AimLock")
-	end)
-
 	clearFlyRig()
 	Hooks.drain()
 	Skins.restoreOriginals()
@@ -2826,16 +2923,12 @@ GENV.PUFFHUB_UNLOAD = function()
 end
 
 -- ============================================================================
--- INITIALIZATION & RENDER LOOPS
+-- INITIALIZATION & RENDER LOOP
 -- ============================================================================
 GUI.build()
 Util.refreshLocalCharacter(LP.Character)
 Util.refreshAllPlayers(true)
 Remote.installHooks()
-
-RunService:BindToRenderStep("PUFFHUB_AimLock", Enum.RenderPriority.Camera.Value + 1, function(dt)
-	Aimbot.applyCameraStep(dt)
-end)
 
 Util.connect(RunService.RenderStepped, function(dt)
 	Dispatcher.step(dt)
