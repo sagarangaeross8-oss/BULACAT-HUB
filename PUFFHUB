@@ -1,4 +1,4 @@
--- PUFFHUB | Roblox / Luau | RIVALS Aimbot + Always-On Spam-Fire Safe + Full Working ESP + Remote + 16 UI Palettes
+-- PUFFHUB | Roblox / Luau | RIVALS Aimbot + Always-On Spam-Fire Safe + Low-Lag ESP + Remote + 26 UI Palettes + Execution Loader
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -121,6 +121,17 @@ local CFG = {
 			{ name = "EMERALD NOVA", primary = Color3.fromRGB(20, 235, 140), secondary = Color3.fromRGB(110, 255, 90), tertiary = Color3.fromRGB(0, 175, 215) },
 			{ name = "SUNSET COPPER", primary = Color3.fromRGB(255, 125, 65), secondary = Color3.fromRGB(175, 60, 145), tertiary = Color3.fromRGB(255, 200, 90) },
 			{ name = "ELECTRIC INDIGO", primary = Color3.fromRGB(95, 95, 255), secondary = Color3.fromRGB(215, 75, 255), tertiary = Color3.fromRGB(55, 220, 255) },
+			-- +10 Additional Multi-Color Palettes
+			{ name = "TOKYO DRIFT", primary = Color3.fromRGB(255, 45, 165), secondary = Color3.fromRGB(0, 240, 255), tertiary = Color3.fromRGB(255, 215, 50) },
+			{ name = "JADE DRAGON", primary = Color3.fromRGB(0, 210, 130), secondary = Color3.fromRGB(255, 175, 30), tertiary = Color3.fromRGB(225, 45, 70) },
+			{ name = "ARCTIC AURORA", primary = Color3.fromRGB(45, 255, 190), secondary = Color3.fromRGB(120, 85, 255), tertiary = Color3.fromRGB(255, 90, 210) },
+			{ name = "VOLCANIC ASH", primary = Color3.fromRGB(255, 80, 40), secondary = Color3.fromRGB(115, 120, 145), tertiary = Color3.fromRGB(255, 165, 40) },
+			{ name = "ROYAL SAPPHIRE", primary = Color3.fromRGB(30, 105, 255), secondary = Color3.fromRGB(165, 65, 255), tertiary = Color3.fromRGB(80, 215, 255) },
+			{ name = "CHERRY BLOSSOM", primary = Color3.fromRGB(255, 130, 185), secondary = Color3.fromRGB(255, 215, 235), tertiary = Color3.fromRGB(185, 110, 255) },
+			{ name = "TOXIC WASTE", primary = Color3.fromRGB(185, 255, 25), secondary = Color3.fromRGB(120, 40, 225), tertiary = Color3.fromRGB(65, 235, 95) },
+			{ name = "MIDNIGHT GOLD", primary = Color3.fromRGB(255, 185, 35), secondary = Color3.fromRGB(45, 65, 135), tertiary = Color3.fromRGB(255, 225, 120) },
+			{ name = "INFRARED PULSE", primary = Color3.fromRGB(255, 25, 95), secondary = Color3.fromRGB(130, 20, 215), tertiary = Color3.fromRGB(255, 95, 45) },
+			{ name = "GLACIER MINT", primary = Color3.fromRGB(95, 245, 235), secondary = Color3.fromRGB(65, 175, 255), tertiary = Color3.fromRGB(190, 255, 220) },
 		},
 	},
 }
@@ -176,11 +187,11 @@ local R15_BONE_PAIRS = {
 	{ "RightLowerLeg", "RightFoot" },
 }
 
-local RAY_FILTER = { CAM, nil }
-local RAY_PARAMS = RaycastParams.new()
-RAY_PARAMS.FilterType = Enum.RaycastFilterType.Exclude
-RAY_PARAMS.IgnoreWater = true
-RAY_PARAMS.FilterDescendantsInstances = RAY_FILTER
+local LOS_IGNORE = {}
+local LOS_PARAMS = RaycastParams.new()
+LOS_PARAMS.FilterType = Enum.RaycastFilterType.Exclude
+LOS_PARAMS.IgnoreWater = true
+LOS_PARAMS.FilterDescendantsInstances = LOS_IGNORE
 
 local State = {
 	unloaded = false,
@@ -195,6 +206,7 @@ local State = {
 	activeTargetPart = nil,
 	desiredAimPos = nil,
 	lastRefresh = 0,
+	lastPingRefresh = 0,
 	lastScan = 0,
 	lastHudRefresh = 0,
 	lastPing = 0,
@@ -207,7 +219,6 @@ local State = {
 	lpChar = nil,
 	lpHum = nil,
 	lpRoot = nil,
-	lpParts = nil,
 	fovCircle = nil,
 	fovCenterVec = VEC2_ZERO,
 	tracerFromVec = VEC2_ZERO,
@@ -283,6 +294,11 @@ function Util.newDrawing(kind)
 end
 
 function Util.getPingMs()
+	local now = os.clock()
+	if (now - State.lastPingRefresh) < 1.2 then
+		return State.lastPing
+	end
+	State.lastPingRefresh = now
 	local ok, val = pcall(function()
 		local net = Stats:FindFirstChild("Network")
 		local item = net and net:FindFirstChild("ServerStatsItem")
@@ -353,8 +369,6 @@ function Util.refreshLocalCharacter(char)
 	State.lpChar = char
 	State.lpHum = char and char:FindFirstChildOfClass("Humanoid") or nil
 	State.lpRoot = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChildWhichIsA("BasePart")) or nil
-	State.lpParts = char and char:GetChildren() or nil
-	RAY_FILTER[2] = char
 end
 
 -- ============================================================================
@@ -695,8 +709,6 @@ function Util.addPlayerRecord(plr)
 
 	local charConn = plr.CharacterAdded:Connect(function(char)
 		Util.refreshCharacterRecord(plr, rec, char)
-	end)
-	local childAddedConn = plr.CharacterAdded:Connect(function(char)
 		task.defer(function()
 			if State.playerRecords[plr] == rec and rec.character == char then
 				if not rec.head then rec.head = char:FindFirstChild("Head") end
@@ -717,7 +729,6 @@ function Util.addPlayerRecord(plr)
 		rec.bonePairs = {}
 	end)
 	table.insert(rec.conns, charConn)
-	table.insert(rec.conns, childAddedConn)
 	table.insert(rec.conns, removingConn)
 
 	if plr.Character then
@@ -741,7 +752,7 @@ end
 
 function Util.refreshAllPlayers(force)
 	local now = os.clock()
-	if not force and (now - State.lastRefresh) < 0.45 then
+	if not force and (now - State.lastRefresh) < 0.75 then
 		return
 	end
 	State.lastRefresh = now
@@ -807,19 +818,26 @@ local function resolveAimPartFromModel(model, rec)
 	return nil, nil
 end
 
-local function rayClearToPoint(originPos, destPos, ignoreList)
-	local delta = destPos - originPos
+local function hasClearLineOfSight(camPos, targetModel, aimPos, myChar)
+	local delta = aimPos - camPos
 	local dist = delta.Magnitude
 	if dist < 0.25 then
 		return true
 	end
 
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = ignoreList
-	params.IgnoreWater = true
+	table.clear(LOS_IGNORE)
+	LOS_IGNORE[1] = targetModel
+	if myChar ~= nil then
+		table.insert(LOS_IGNORE, myChar)
+	end
+	for _, rec in pairs(State.playerRecords) do
+		if rec.highlight then
+			table.insert(LOS_IGNORE, rec.highlight)
+		end
+	end
+	LOS_PARAMS.FilterDescendantsInstances = LOS_IGNORE
 
-	local hit = Workspace:Raycast(originPos, delta.Unit * dist, params)
+	local hit = Workspace:Raycast(camPos, delta.Unit * dist, LOS_PARAMS)
 	if hit == nil then
 		return true
 	end
@@ -830,19 +848,6 @@ local function rayClearToPoint(originPos, destPos, ignoreList)
 	end
 
 	return false
-end
-
-local function hasClearLineOfSight(camPos, targetModel, aimPos, myChar)
-	local ignoreList = { targetModel }
-	if myChar ~= nil then
-		table.insert(ignoreList, myChar)
-	end
-	for _, rec in pairs(State.playerRecords) do
-		if rec.highlight then
-			table.insert(ignoreList, rec.highlight)
-		end
-	end
-	return rayClearToPoint(camPos, aimPos, ignoreList)
 end
 
 -- Auto Aim and Assist While Firing are always active when Aimbot is enabled
@@ -869,7 +874,7 @@ function Aimbot.scanTargets()
 		return
 	end
 	local now = os.clock()
-	if (now - State.lastScan) < 0.015 then
+	if (now - State.lastScan) < 0.04 then
 		return
 	end
 	State.lastScan = now
@@ -960,11 +965,15 @@ function Aimbot.applyCameraStep()
 		return
 	end
 
-	local targetWorldPos = State.desiredAimPos
 	local tPart = State.activeTargetPart
-	if not tPart or not tPart.Parent or not isFiniteVec3(targetWorldPos) then
+	if not tPart or not tPart.Parent then
 		return
 	end
+	local targetWorldPos = tPart.Position
+	if not isFiniteVec3(targetWorldPos) then
+		return
+	end
+	State.desiredAimPos = targetWorldPos
 
 	CAM = Workspace.CurrentCamera or CAM
 	if not CAM then
@@ -997,7 +1006,7 @@ end
 if DrawingAvailable then
 	State.fovCircle = Util.newDrawing("Circle")
 	if State.fovCircle then
-		State.fovCircle.NumSides = 48
+		State.fovCircle.NumSides = 36
 		State.fovCircle.Filled = false
 		State.fovCircle.Thickness = 1.5
 	end
@@ -1274,7 +1283,7 @@ function Remote.installHooks()
 end
 
 -- ============================================================================
--- TOAST QUEUE (MAX 3) & PHONE/PC MULTI-COLOR GUI (16 PALETTES)
+-- TOAST QUEUE (MAX 3), EXECUTION LOADER & PHONE/PC MULTI-COLOR GUI (26 PALETTES)
 -- ============================================================================
 local ToastContainer = nil
 local ActiveToasts = {}
@@ -1359,6 +1368,97 @@ function Toast.push(msg)
 					frame:Destroy()
 				end
 			end)
+		end
+	end)
+end
+
+function GUI.playExecutionLoader(parentGui, outerPanel)
+	if not parentGui then
+		return
+	end
+	if outerPanel then
+		outerPanel.Visible = false
+	end
+
+	local loaderFrame = Instance.new("Frame")
+	loaderFrame.Name = "ExecutionLoader"
+	loaderFrame.Size = UDim2.fromOffset(290, 118)
+	loaderFrame.Position = UDim2.new(0.5, -145, 0.5, -59)
+	loaderFrame.BackgroundColor3 = Color3.fromRGB(11, 14, 23)
+	loaderFrame.BorderSizePixel = 0
+	loaderFrame.ZIndex = 50
+	loaderFrame.Parent = parentGui
+	Instance.new("UICorner", loaderFrame).CornerRadius = UDim.new(0, 14)
+
+	local lStroke = Instance.new("UIStroke")
+	lStroke.Thickness = 1.6
+	lStroke.Color = Color3.fromRGB(255, 255, 255)
+	lStroke.Parent = loaderFrame
+	local lGrad = Instance.new("UIGradient")
+	lGrad.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, CFG.ui.accent),
+		ColorSequenceKeypoint.new(0.5, CFG.ui.secondary),
+		ColorSequenceKeypoint.new(1, CFG.ui.tertiary),
+	})
+	lGrad.Parent = lStroke
+
+	local title = Instance.new("TextLabel")
+	title.Size = UDim2.new(1, -24, 0, 26)
+	title.Position = UDim2.fromOffset(12, 14)
+	title.BackgroundTransparency = 1
+	title.Font = Enum.Font.GothamBlack
+	title.TextSize = 15
+	title.TextColor3 = Color3.fromRGB(248, 250, 255)
+	title.Text = "PUFFHUB // EXECUTING"
+	title.ZIndex = 51
+	title.Parent = loaderFrame
+
+	local sub = Instance.new("TextLabel")
+	sub.Size = UDim2.new(1, -24, 0, 18)
+	sub.Position = UDim2.fromOffset(12, 42)
+	sub.BackgroundTransparency = 1
+	sub.Font = Enum.Font.GothamMedium
+	sub.TextSize = 11
+	sub.TextColor3 = CFG.ui.accent
+	sub.Text = "Initializing aimbot, ESP & UI..."
+	sub.ZIndex = 51
+	sub.Parent = loaderFrame
+
+	local barBg = Instance.new("Frame")
+	barBg.Size = UDim2.new(1, -32, 0, 8)
+	barBg.Position = UDim2.fromOffset(16, 76)
+	barBg.BackgroundColor3 = Color3.fromRGB(28, 34, 52)
+	barBg.BorderSizePixel = 0
+	barBg.ZIndex = 51
+	barBg.Parent = loaderFrame
+	Instance.new("UICorner", barBg).CornerRadius = UDim.new(0, 4)
+
+	local barFill = Instance.new("Frame")
+	barFill.Size = UDim2.new(0, 0, 1, 0)
+	barFill.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	barFill.BorderSizePixel = 0
+	barFill.ZIndex = 52
+	barFill.Parent = barBg
+	Instance.new("UICorner", barFill).CornerRadius = UDim.new(0, 4)
+	local bGrad = Instance.new("UIGradient")
+	bGrad.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, CFG.ui.accent),
+		ColorSequenceKeypoint.new(0.5, CFG.ui.secondary),
+		ColorSequenceKeypoint.new(1, CFG.ui.tertiary),
+	})
+	bGrad.Parent = barFill
+
+	local fillTween = TweenService:Create(barFill, TweenInfo.new(0.75, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+		Size = UDim2.new(1, 0, 1, 0),
+	})
+	fillTween:Play()
+
+	task.delay(0.82, function()
+		if outerPanel and not State.unloaded then
+			outerPanel.Visible = true
+		end
+		if loaderFrame and loaderFrame.Parent then
+			loaderFrame:Destroy()
 		end
 	end)
 end
@@ -2173,11 +2273,13 @@ function GUI.build()
 	addToggle(remPage, "Arg Rewrite", function() return CFG.remote.enabled end, function(v) CFG.remote.enabled = v end)
 	addToggle(remPage, "Teammate Guard", function() return CFG.remote.teammateGuard end, function(v) CFG.remote.teammateGuard = v end)
 
-	-- UI TAB (16 Multi-Color Palettes)
+	-- UI TAB (26 Multi-Color Palettes)
 	local setPage = pages[4]
-	addSection(setPage, "16 Multi-Color Palettes")
+	addSection(setPage, "26 Multi-Color Palettes")
+	local swatchRowsCount = math.ceil(#CFG.ui.presets / 4)
+	local swatchBoxH = 12 + swatchRowsCount * 32
 	local swatchRow = Instance.new("Frame")
-	swatchRow.Size = UDim2.new(1, -6, 0, 140)
+	swatchRow.Size = UDim2.new(1, -6, 0, swatchBoxH)
 	swatchRow.LayoutOrder = nextOrder()
 	swatchRow.Parent = setPage
 	styleCard(swatchRow)
@@ -2281,6 +2383,7 @@ function GUI.build()
 	end
 
 	GUI.screenGui = gui
+	GUI.playExecutionLoader(gui, outer)
 end
 
 -- ============================================================================
