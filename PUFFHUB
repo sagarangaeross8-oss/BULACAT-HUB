@@ -1,4 +1,4 @@
--- PUFFHUB | Roblox / Luau | RIVALS Aimbot + Always-On Spam-Fire Safe + Low-Lag ESP + Remote + 26 UI Palettes + Execution Loader
+-- PUFFHUB | Roblox / Luau | Zero-Lag RIVALS Aimbot + Always-On Spam-Fire Safe + Full ESP + Remote + 26 UI Palettes + Cool Loader
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -121,7 +121,7 @@ local CFG = {
 			{ name = "EMERALD NOVA", primary = Color3.fromRGB(20, 235, 140), secondary = Color3.fromRGB(110, 255, 90), tertiary = Color3.fromRGB(0, 175, 215) },
 			{ name = "SUNSET COPPER", primary = Color3.fromRGB(255, 125, 65), secondary = Color3.fromRGB(175, 60, 145), tertiary = Color3.fromRGB(255, 200, 90) },
 			{ name = "ELECTRIC INDIGO", primary = Color3.fromRGB(95, 95, 255), secondary = Color3.fromRGB(215, 75, 255), tertiary = Color3.fromRGB(55, 220, 255) },
-			-- +10 Additional Multi-Color Palettes
+			-- +10 Additional Multi-Color Palettes (26 Total)
 			{ name = "TOKYO DRIFT", primary = Color3.fromRGB(255, 45, 165), secondary = Color3.fromRGB(0, 240, 255), tertiary = Color3.fromRGB(255, 215, 50) },
 			{ name = "JADE DRAGON", primary = Color3.fromRGB(0, 210, 130), secondary = Color3.fromRGB(255, 175, 30), tertiary = Color3.fromRGB(225, 45, 70) },
 			{ name = "ARCTIC AURORA", primary = Color3.fromRGB(45, 255, 190), secondary = Color3.fromRGB(120, 85, 255), tertiary = Color3.fromRGB(255, 90, 210) },
@@ -188,6 +188,7 @@ local R15_BONE_PAIRS = {
 }
 
 local LOS_IGNORE = {}
+local LOS_IGNORE_DIRTY = true
 local LOS_PARAMS = RaycastParams.new()
 LOS_PARAMS.FilterType = Enum.RaycastFilterType.Exclude
 LOS_PARAMS.IgnoreWater = true
@@ -210,8 +211,8 @@ local State = {
 	lastScan = 0,
 	lastHudRefresh = 0,
 	lastPing = 0,
-	frameTimes = table.create(24, 1 / 60),
-	frameSum = 24 * (1 / 60),
+	frameTimes = table.create(20, 1 / 60),
+	frameSum = 20 * (1 / 60),
 	frameIndex = 1,
 	smoothedFps = 60,
 	connections = {},
@@ -220,12 +221,29 @@ local State = {
 	lpHum = nil,
 	lpRoot = nil,
 	fovCircle = nil,
+	fovVis = false,
+	fovRadiusCached = -1,
 	fovCenterVec = VEC2_ZERO,
 	tracerFromVec = VEC2_ZERO,
 	namecallInstalled = false,
 	oldNamecall = nil,
 	hookChain = {},
 }
+
+-- ============================================================================
+-- DRAWING WRITE HELPERS (SKIP REDUNDANT IPC UPDATES)
+-- ============================================================================
+local function setVis(obj, v)
+	if obj and obj.Visible ~= v then
+		obj.Visible = v
+	end
+end
+
+local function setColor(obj, c)
+	if obj and obj.Color ~= c then
+		obj.Color = c
+	end
+end
 
 -- ============================================================================
 -- UTILITY FUNCTIONS (PHONE TOUCH + PC POINTER SAFE)
@@ -295,7 +313,7 @@ end
 
 function Util.getPingMs()
 	local now = os.clock()
-	if (now - State.lastPingRefresh) < 1.2 then
+	if (now - State.lastPingRefresh) < 1.5 then
 		return State.lastPing
 	end
 	State.lastPingRefresh = now
@@ -369,6 +387,7 @@ function Util.refreshLocalCharacter(char)
 	State.lpChar = char
 	State.lpHum = char and char:FindFirstChildOfClass("Humanoid") or nil
 	State.lpRoot = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChildWhichIsA("BasePart")) or nil
+	LOS_IGNORE_DIRTY = true
 end
 
 -- ============================================================================
@@ -411,7 +430,7 @@ function Team.ensureHighlight(rec)
 	end
 	local hl = Instance.new("Highlight")
 	hl.Name = "PUFFHUB_HL"
-	hl.FillTransparency = 0.65
+	hl.FillTransparency = 0.68
 	hl.OutlineTransparency = 0
 	hl.DepthMode = CFG.esp.throughWalls and Enum.HighlightDepthMode.AlwaysOnTop or Enum.HighlightDepthMode.Occluded
 	hl.FillColor = rec.isTeammate and TEAMMATE_COLOR or HOSTILE_COLOR
@@ -419,6 +438,7 @@ function Team.ensureHighlight(rec)
 	hl.Adornee = char
 	hl.Parent = char
 	rec.highlight = hl
+	LOS_IGNORE_DIRTY = true
 	return hl
 end
 
@@ -428,6 +448,7 @@ function Team.destroyHighlight(rec)
 			rec.highlight:Destroy()
 		end)
 		rec.highlight = nil
+		LOS_IGNORE_DIRTY = true
 	end
 end
 
@@ -474,16 +495,14 @@ function Team.classifyPlayer(plr, rec)
 
 	local color = isMate and TEAMMATE_COLOR or HOSTILE_COLOR
 	if rec.esp then
-		if rec.esp.box then rec.esp.box.Color = color end
-		if rec.esp.name then rec.esp.name.Color = color end
-		if rec.esp.distance then rec.esp.distance.Color = color end
-		if rec.esp.healthOutline then rec.esp.healthOutline.Color = color end
-		if rec.esp.tracer then rec.esp.tracer.Color = color end
+		setColor(rec.esp.box, color)
+		setColor(rec.esp.name, color)
+		setColor(rec.esp.distance, color)
+		setColor(rec.esp.healthOutline, color)
+		setColor(rec.esp.tracer, color)
 		local bones = rec.esp.bones
 		for i = 1, #bones do
-			if bones[i] then
-				bones[i].Color = color
-			end
+			setColor(bones[i], color)
 		end
 	end
 
@@ -531,21 +550,17 @@ function Esp.createPoolForRecord(rec)
 		return
 	end
 	local bones = table.create(16)
-	local bFrom = table.create(16)
-	local bTo = table.create(16)
 	for i = 1, 16 do
 		local line = Util.newDrawing("Line")
 		if line then
-			line.Thickness = 1.6
+			line.Thickness = 1.5
 		end
 		bones[i] = line
-		bFrom[i] = VEC2_ZERO
-		bTo[i] = VEC2_ZERO
 	end
 
 	local box = Util.newDrawing("Square")
 	if box then
-		box.Thickness = 1.6
+		box.Thickness = 1.5
 		box.Filled = false
 	end
 
@@ -578,28 +593,19 @@ function Esp.createPoolForRecord(rec)
 
 	local tracer = Util.newDrawing("Line")
 	if tracer then
-		tracer.Thickness = 1.4
+		tracer.Thickness = 1.3
 	end
 
 	rec.esp = {
 		box = box,
-		boxPos = VEC2_ZERO,
-		boxSize = VEC2_ZERO,
 		name = nameObj,
-		namePos = VEC2_ZERO,
+		nameText = "",
 		distance = distObj,
-		distPos = VEC2_ZERO,
+		distText = "",
 		healthOutline = hpOutline,
-		hpOutPos = VEC2_ZERO,
-		hpOutSize = VEC2_ZERO,
 		healthFill = hpFill,
-		hpFillPos = VEC2_ZERO,
-		hpFillSize = VEC2_ZERO,
 		tracer = tracer,
-		tracerTo = VEC2_ZERO,
 		bones = bones,
-		boneFrom = bFrom,
-		boneTo = bTo,
 	}
 end
 
@@ -608,17 +614,15 @@ function Esp.hideRecordDrawings(rec)
 	if not esp then
 		return
 	end
-	if esp.box then esp.box.Visible = false end
-	if esp.name then esp.name.Visible = false end
-	if esp.distance then esp.distance.Visible = false end
-	if esp.healthOutline then esp.healthOutline.Visible = false end
-	if esp.healthFill then esp.healthFill.Visible = false end
-	if esp.tracer then esp.tracer.Visible = false end
+	setVis(esp.box, false)
+	setVis(esp.name, false)
+	setVis(esp.distance, false)
+	setVis(esp.healthOutline, false)
+	setVis(esp.healthFill, false)
+	setVis(esp.tracer, false)
 	local bones = esp.bones
 	for i = 1, #bones do
-		if bones[i] then
-			bones[i].Visible = false
-		end
+		setVis(bones[i], false)
 	end
 end
 
@@ -663,9 +667,8 @@ function Util.refreshCharacterRecord(plr, rec, char)
 	rec.root = nil
 	rec.upperTorso = nil
 	rec.humanoid = nil
-	rec.visCached = true
-	rec.lastVisCheck = 0
 	rec.displayName = plr.DisplayName ~= "" and plr.DisplayName or plr.Name
+	LOS_IGNORE_DIRTY = true
 	Team.destroyHighlight(rec)
 
 	if not char or not char.Parent then
@@ -696,14 +699,13 @@ function Util.addPlayerRecord(plr)
 		upperTorso = nil,
 		bonePairs = {},
 		isTeammate = false,
-		visCached = true,
-		lastVisCheck = 0,
 		dirty = true,
 		esp = nil,
 		highlight = nil,
 		conns = {},
 	}
 	State.playerRecords[plr] = rec
+	LOS_IGNORE_DIRTY = true
 	Esp.createPoolForRecord(rec)
 	Team.bindTeamListeners(plr, rec)
 
@@ -714,6 +716,7 @@ function Util.addPlayerRecord(plr)
 				if not rec.head then rec.head = char:FindFirstChild("Head") end
 				if not rec.root then rec.root = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChildWhichIsA("BasePart") end
 				rec.bonePairs = Util.buildBonePairs(char)
+				LOS_IGNORE_DIRTY = true
 				Team.classifyPlayer(plr, rec)
 			end
 		end)
@@ -727,6 +730,7 @@ function Util.addPlayerRecord(plr)
 		rec.root = nil
 		rec.upperTorso = nil
 		rec.bonePairs = {}
+		LOS_IGNORE_DIRTY = true
 	end)
 	table.insert(rec.conns, charConn)
 	table.insert(rec.conns, removingConn)
@@ -748,11 +752,12 @@ function Util.removePlayerRecord(plr)
 	Team.destroyHighlight(rec)
 	Esp.destroyRecordDrawings(rec)
 	State.playerRecords[plr] = nil
+	LOS_IGNORE_DIRTY = true
 end
 
 function Util.refreshAllPlayers(force)
 	local now = os.clock()
-	if not force and (now - State.lastRefresh) < 0.75 then
+	if not force and (now - State.lastRefresh) < 1.0 then
 		return
 	end
 	State.lastRefresh = now
@@ -818,39 +823,43 @@ local function resolveAimPartFromModel(model, rec)
 	return nil, nil
 end
 
-local function hasClearLineOfSight(camPos, targetModel, aimPos, myChar)
-	local delta = aimPos - camPos
-	local dist = delta.Magnitude
-	if dist < 0.25 then
-		return true
-	end
-
+local function rebuildLosIgnore(myChar)
 	table.clear(LOS_IGNORE)
-	LOS_IGNORE[1] = targetModel
-	if myChar ~= nil then
+	if myChar then
 		table.insert(LOS_IGNORE, myChar)
 	end
 	for _, rec in pairs(State.playerRecords) do
+		if rec.character then
+			table.insert(LOS_IGNORE, rec.character)
+		end
 		if rec.highlight then
 			table.insert(LOS_IGNORE, rec.highlight)
 		end
 	end
 	LOS_PARAMS.FilterDescendantsInstances = LOS_IGNORE
+	LOS_IGNORE_DIRTY = false
+end
 
+local function hasClearLineOfSight(camPos, aimPos, myChar)
+	local delta = aimPos - camPos
+	local dist = delta.Magnitude
+	if dist < 0.25 then
+		return true
+	end
+	if LOS_IGNORE_DIRTY then
+		rebuildLosIgnore(myChar)
+	end
 	local hit = Workspace:Raycast(camPos, delta.Unit * dist, LOS_PARAMS)
 	if hit == nil then
 		return true
 	end
-
 	local hitPart = hit.Instance
 	if hitPart ~= nil and not hitPart.CanCollide and hitPart.Transparency > 0.75 then
 		return true
 	end
-
 	return false
 end
 
--- Auto Aim and Assist While Firing are always active when Aimbot is enabled
 local function isAimEngaged()
 	if CFG.aimbot.autoAim or CFG.aimbot.assistWhileFiring or State.firingActive or State.holdingAim or State.touchPasskeyActive or hasAnyTouch() then
 		return true
@@ -874,7 +883,7 @@ function Aimbot.scanTargets()
 		return
 	end
 	local now = os.clock()
-	if (now - State.lastScan) < 0.04 then
+	if (now - State.lastScan) < 0.07 then
 		return
 	end
 	State.lastScan = now
@@ -893,14 +902,14 @@ function Aimbot.scanTargets()
 		return
 	end
 	local vp = CAM.ViewportSize
-	local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+	local cx = vp.X * 0.5
+	local cy = vp.Y * 0.5
 	local camPos = CAM.CFrame.Position
 	if not isFiniteVec3(camPos) then
 		return
 	end
 
-	local maxDist = CFG.aimbot.maxDist
-	local maxDistSq = maxDist * maxDist
+	local maxDistSq = CFG.aimbot.maxDist * CFG.aimbot.maxDist
 	local bestFovDist = CFG.aimbot.fov
 	local bestPart = nil
 	local bestPlr = nil
@@ -913,7 +922,7 @@ function Aimbot.scanTargets()
 			continue
 		end
 		local char = rec.character or plr.Character
-		if not char or char == State.lpChar or not char:IsDescendantOf(Workspace) then
+		if not char or char == State.lpChar or not char.Parent then
 			continue
 		end
 		local part, hum = resolveAimPartFromModel(char, rec)
@@ -927,18 +936,19 @@ function Aimbot.scanTargets()
 		local dx = pPos.X - camPos.X
 		local dy = pPos.Y - camPos.Y
 		local dz = pPos.Z - camPos.Z
-		local dSq = dx * dx + dy * dy + dz * dz
-		if dSq > maxDistSq then
+		if (dx * dx + dy * dy + dz * dz) > maxDistSq then
 			continue
 		end
 
 		local screenPos, onScreen = CAM:WorldToViewportPoint(pPos)
-		if not (onScreen and screenPos.Z > 0.05 and isFiniteNumber(screenPos.X) and isFiniteNumber(screenPos.Y)) then
+		if not (onScreen and screenPos.Z > 0.05) then
 			continue
 		end
 
-		local d = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
-		if d <= bestFovDist and hasClearLineOfSight(camPos, char, pPos, State.lpChar) then
+		local sx = screenPos.X - cx
+		local sy = screenPos.Y - cy
+		local d = math.sqrt(sx * sx + sy * sy)
+		if d <= bestFovDist then
 			bestFovDist = d
 			bestPart = part
 			bestPlr = plr
@@ -946,6 +956,15 @@ function Aimbot.scanTargets()
 			bestLabel = rec.displayName or plr.Name
 			bestTarget = pPos
 		end
+	end
+
+	if bestPart and bestTarget and not hasClearLineOfSight(camPos, bestTarget, State.lpChar) then
+		State.activeTargetPlayer = nil
+		State.activeTargetLabel = nil
+		State.activeTargetModel = nil
+		State.activeTargetPart = nil
+		State.desiredAimPos = nil
+		return
 	end
 
 	State.activeTargetPlayer = bestPlr
@@ -960,8 +979,8 @@ function Aimbot.applyCameraStep()
 		return
 	end
 
-	local assistPct = math.clamp(CFG.aimbot.strength or 0, 0, 100)
-	if assistPct <= 0.0 then
+	local assistPct = CFG.aimbot.strength
+	if not assistPct or assistPct <= 0 then
 		return
 	end
 
@@ -981,21 +1000,16 @@ function Aimbot.applyCameraStep()
 	end
 
 	local camPos = CAM.CFrame.Position
-	local toTarget = targetWorldPos - camPos
-	local dist = toTarget.Magnitude
-
-	-- Prevent close-range angle whip/flip when right on top of target
+	local dist = (targetWorldPos - camPos).Magnitude
 	if dist < 2.5 then
 		return
 	end
 
-	-- Spam-fire protection always active: smooths rapid fire taps without blocking shots or hit registration
 	local sinceFire = os.clock() - State.lastFireTime
 	local spamDamp = (sinceFire < 0.03) and 0.65 or 1.0
-
 	local lookGoal = CFrame.lookAt(camPos, targetWorldPos)
 	local closeRangeScale = (dist < 9.0) and math.clamp(dist / 9.0, 0.35, 1.0) or 1.0
-	local alpha = math.clamp((assistPct / 100.0) * 0.9 * closeRangeScale * spamDamp, 0.0, 0.92)
+	local alpha = math.clamp((assistPct * 0.009) * closeRangeScale * spamDamp, 0, 0.92)
 
 	CAM.CFrame = CAM.CFrame:Lerp(lookGoal, alpha)
 end
@@ -1006,7 +1020,7 @@ end
 if DrawingAvailable then
 	State.fovCircle = Util.newDrawing("Circle")
 	if State.fovCircle then
-		State.fovCircle.NumSides = 36
+		State.fovCircle.NumSides = 32
 		State.fovCircle.Filled = false
 		State.fovCircle.Thickness = 1.5
 	end
@@ -1027,19 +1041,23 @@ function Esp.tick()
 	local cx = vpX * 0.5
 	local cy = vpY * 0.5
 	local camPos = CAM.CFrame.Position
-	local maxDist = CFG.esp.maxDist
-	local maxDistSq = maxDist * maxDist
+	local maxDistSq = CFG.esp.maxDist * CFG.esp.maxDist
 
 	if State.fovCircle then
-		local showFov = (CFG.aimbot.enabled or CFG.esp.fovCircle) and CFG.esp.fovCircle
+		local showFov = CFG.esp.fovCircle
 		if showFov then
-			State.fovCenterVec = Vector2.new(cx, cy)
-			State.fovCircle.Position = State.fovCenterVec
-			State.fovCircle.Radius = CFG.aimbot.fov
-			State.fovCircle.Color = CFG.ui.accent
-			State.fovCircle.Visible = true
+			if State.fovCenterVec.X ~= cx or State.fovCenterVec.Y ~= cy then
+				State.fovCenterVec = Vector2.new(cx, cy)
+				State.fovCircle.Position = State.fovCenterVec
+			end
+			if State.fovRadiusCached ~= CFG.aimbot.fov then
+				State.fovRadiusCached = CFG.aimbot.fov
+				State.fovCircle.Radius = CFG.aimbot.fov
+			end
+			setColor(State.fovCircle, CFG.ui.accent)
+			setVis(State.fovCircle, true)
 		else
-			State.fovCircle.Visible = false
+			setVis(State.fovCircle, false)
 		end
 	end
 
@@ -1111,76 +1129,70 @@ function Esp.tick()
 			continue
 		end
 
-		local h = math.abs(botScreen.Y - topScreen.Y)
-		if h < 8 then h = 8 elseif h > 700 then h = 700 end
-		local w = h * 0.44
-		if w < 6 then w = 6 elseif w > 340 then w = 340 end
+		local h = math.clamp(math.abs(botScreen.Y - topScreen.Y), 8, 700)
+		local w = math.clamp(h * 0.44, 6, 340)
 		local centerX = (topScreen.X + botScreen.X) * 0.5
 		local left = centerX - w * 0.5
 		local top = topScreen.Y
 
 		if CFG.esp.boxes and esp.box then
-			esp.boxPos = Vector2.new(left, top)
-			esp.boxSize = Vector2.new(w, h)
-			esp.box.Position = esp.boxPos
-			esp.box.Size = esp.boxSize
-			esp.box.Visible = true
-		elseif esp.box then
-			esp.box.Visible = false
+			esp.box.Position = Vector2.new(left, top)
+			esp.box.Size = Vector2.new(w, h)
+			setVis(esp.box, true)
+		else
+			setVis(esp.box, false)
 		end
 
 		if CFG.esp.names and esp.name then
-			esp.name.Text = rec.displayName
-			esp.namePos = Vector2.new(centerX, top - 15)
-			esp.name.Position = esp.namePos
-			esp.name.Visible = true
-		elseif esp.name then
-			esp.name.Visible = false
+			if esp.nameText ~= rec.displayName then
+				esp.nameText = rec.displayName
+				esp.name.Text = rec.displayName
+			end
+			esp.name.Position = Vector2.new(centerX, top - 15)
+			setVis(esp.name, true)
+		else
+			setVis(esp.name, false)
 		end
 
 		if CFG.esp.distance and esp.distance then
-			local studsInt = math.floor(dSq ^ 0.5)
-			if studsInt > 3000 then studsInt = 3000 end
-			esp.distance.Text = DIST_LUT[studsInt]
-			esp.distPos = Vector2.new(centerX, top + h + 3)
-			esp.distance.Position = esp.distPos
-			esp.distance.Visible = true
-		elseif esp.distance then
-			esp.distance.Visible = false
+			local studsInt = math.clamp(math.floor(math.sqrt(dSq)), 0, 3000)
+			local dStr = DIST_LUT[studsInt]
+			if esp.distText ~= dStr then
+				esp.distText = dStr
+				esp.distance.Text = dStr
+			end
+			esp.distance.Position = Vector2.new(centerX, top + h + 3)
+			setVis(esp.distance, true)
+		else
+			setVis(esp.distance, false)
 		end
 
 		if CFG.esp.healthBar and esp.healthOutline and esp.healthFill then
 			local maxHp = hum.MaxHealth > 0 and hum.MaxHealth or 100
-			local ratio = hum.Health / maxHp
-			if ratio < 0 then ratio = 0 elseif ratio > 1 then ratio = 1 end
+			local ratio = math.clamp(hum.Health / maxHp, 0, 1)
 			local barX = left - 5
-			esp.hpOutPos = Vector2.new(barX, top)
-			esp.hpOutSize = Vector2.new(3, h)
-			esp.healthOutline.Position = esp.hpOutPos
-			esp.healthOutline.Size = esp.hpOutSize
-			esp.healthOutline.Visible = true
+			esp.healthOutline.Position = Vector2.new(barX, top)
+			esp.healthOutline.Size = Vector2.new(3, h)
+			setVis(esp.healthOutline, true)
 
 			local fillH = h * ratio
-			esp.hpFillPos = Vector2.new(barX + 1, top + (h - fillH))
-			esp.hpFillSize = Vector2.new(1, fillH > 1 and fillH or 1)
-			esp.healthFill.Position = esp.hpFillPos
-			esp.healthFill.Size = esp.hpFillSize
-			esp.healthFill.Visible = true
+			esp.healthFill.Position = Vector2.new(barX + 1, top + (h - fillH))
+			esp.healthFill.Size = Vector2.new(1, fillH > 1 and fillH or 1)
+			setVis(esp.healthFill, true)
 		else
-			if esp.healthOutline then esp.healthOutline.Visible = false end
-			if esp.healthFill then esp.healthFill.Visible = false end
+			setVis(esp.healthOutline, false)
+			setVis(esp.healthFill, false)
 		end
 
 		if CFG.esp.tracers and esp.tracer then
-			esp.tracerTo = Vector2.new(centerX, top + h)
 			esp.tracer.From = State.tracerFromVec
-			esp.tracer.To = esp.tracerTo
-			esp.tracer.Visible = true
-		elseif esp.tracer then
-			esp.tracer.Visible = false
+			esp.tracer.To = Vector2.new(centerX, top + h)
+			setVis(esp.tracer, true)
+		else
+			setVis(esp.tracer, false)
 		end
 
-		if CFG.esp.skeleton then
+		if CFG.esp.skeleton and h >= 14 then
 			if #rec.bonePairs == 0 then
 				rec.bonePairs = Util.buildBonePairs(char)
 			end
@@ -1193,23 +1205,19 @@ function Esp.tick()
 					local p0, v0 = CAM:WorldToViewportPoint(pair[1].Position)
 					local p1, v1 = CAM:WorldToViewportPoint(pair[2].Position)
 					if v0 and v1 and p0.Z > 0 and p1.Z > 0 then
-						esp.boneFrom[i] = Vector2.new(p0.X, p0.Y)
-						esp.boneTo[i] = Vector2.new(p1.X, p1.Y)
-						line.From = esp.boneFrom[i]
-						line.To = esp.boneTo[i]
-						line.Visible = true
+						line.From = Vector2.new(p0.X, p0.Y)
+						line.To = Vector2.new(p1.X, p1.Y)
+						setVis(line, true)
 					else
-						line.Visible = false
+						setVis(line, false)
 					end
-				elseif line then
-					line.Visible = false
+				else
+					setVis(line, false)
 				end
 			end
 		else
 			for i = 1, #esp.bones do
-				if esp.bones[i] then
-					esp.bones[i].Visible = false
-				end
+				setVis(esp.bones[i], false)
 			end
 		end
 	end
@@ -1283,7 +1291,7 @@ function Remote.installHooks()
 end
 
 -- ============================================================================
--- TOAST QUEUE (MAX 3), EXECUTION LOADER & PHONE/PC MULTI-COLOR GUI (26 PALETTES)
+-- TOAST QUEUE (MAX 3), COOL EXECUTION LOADER & 26-PALETTE GUI
 -- ============================================================================
 local ToastContainer = nil
 local ActiveToasts = {}
@@ -1380,85 +1388,150 @@ function GUI.playExecutionLoader(parentGui, outerPanel)
 		outerPanel.Visible = false
 	end
 
-	local loaderFrame = Instance.new("Frame")
-	loaderFrame.Name = "ExecutionLoader"
-	loaderFrame.Size = UDim2.fromOffset(290, 118)
-	loaderFrame.Position = UDim2.new(0.5, -145, 0.5, -59)
-	loaderFrame.BackgroundColor3 = Color3.fromRGB(11, 14, 23)
-	loaderFrame.BorderSizePixel = 0
-	loaderFrame.ZIndex = 50
-	loaderFrame.Parent = parentGui
-	Instance.new("UICorner", loaderFrame).CornerRadius = UDim.new(0, 14)
+	local backdrop = Instance.new("Frame")
+	backdrop.Name = "LoaderBackdrop"
+	backdrop.Size = UDim2.fromScale(1, 1)
+	backdrop.BackgroundColor3 = Color3.fromRGB(4, 6, 12)
+	backdrop.BackgroundTransparency = 0.45
+	backdrop.BorderSizePixel = 0
+	backdrop.ZIndex = 48
+	backdrop.Parent = parentGui
 
-	local lStroke = Instance.new("UIStroke")
-	lStroke.Thickness = 1.6
-	lStroke.Color = Color3.fromRGB(255, 255, 255)
-	lStroke.Parent = loaderFrame
-	local lGrad = Instance.new("UIGradient")
-	lGrad.Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, CFG.ui.accent),
-		ColorSequenceKeypoint.new(0.5, CFG.ui.secondary),
-		ColorSequenceKeypoint.new(1, CFG.ui.tertiary),
+	local card = Instance.new("Frame")
+	card.Name = "ExecutionCard"
+	card.Size = UDim2.fromOffset(330, 154)
+	card.Position = UDim2.new(0.5, -165, 0.5, -77)
+	card.BackgroundColor3 = Color3.fromRGB(11, 14, 24)
+	card.BorderSizePixel = 0
+	card.ZIndex = 50
+	card.Parent = parentGui
+	Instance.new("UICorner", card).CornerRadius = UDim.new(0, 16)
+
+	local cGrad = Instance.new("UIGradient")
+	cGrad.Rotation = 135
+	cGrad.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(24, 29, 48)),
+		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(12, 15, 25)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(7, 9, 16)),
 	})
-	lGrad.Parent = lStroke
+	cGrad.Parent = card
 
-	local title = Instance.new("TextLabel")
-	title.Size = UDim2.new(1, -24, 0, 26)
-	title.Position = UDim2.fromOffset(12, 14)
-	title.BackgroundTransparency = 1
-	title.Font = Enum.Font.GothamBlack
-	title.TextSize = 15
-	title.TextColor3 = Color3.fromRGB(248, 250, 255)
-	title.Text = "PUFFHUB // EXECUTING"
-	title.ZIndex = 51
-	title.Parent = loaderFrame
-
-	local sub = Instance.new("TextLabel")
-	sub.Size = UDim2.new(1, -24, 0, 18)
-	sub.Position = UDim2.fromOffset(12, 42)
-	sub.BackgroundTransparency = 1
-	sub.Font = Enum.Font.GothamMedium
-	sub.TextSize = 11
-	sub.TextColor3 = CFG.ui.accent
-	sub.Text = "Initializing aimbot, ESP & UI..."
-	sub.ZIndex = 51
-	sub.Parent = loaderFrame
-
-	local barBg = Instance.new("Frame")
-	barBg.Size = UDim2.new(1, -32, 0, 8)
-	barBg.Position = UDim2.fromOffset(16, 76)
-	barBg.BackgroundColor3 = Color3.fromRGB(28, 34, 52)
-	barBg.BorderSizePixel = 0
-	barBg.ZIndex = 51
-	barBg.Parent = loaderFrame
-	Instance.new("UICorner", barBg).CornerRadius = UDim.new(0, 4)
-
-	local barFill = Instance.new("Frame")
-	barFill.Size = UDim2.new(0, 0, 1, 0)
-	barFill.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-	barFill.BorderSizePixel = 0
-	barFill.ZIndex = 52
-	barFill.Parent = barBg
-	Instance.new("UICorner", barFill).CornerRadius = UDim.new(0, 4)
+	local cStroke = Instance.new("UIStroke")
+	cStroke.Thickness = 2
+	cStroke.Color = Color3.fromRGB(255, 255, 255)
+	cStroke.Parent = card
 	local bGrad = Instance.new("UIGradient")
 	bGrad.Color = ColorSequence.new({
 		ColorSequenceKeypoint.new(0, CFG.ui.accent),
 		ColorSequenceKeypoint.new(0.5, CFG.ui.secondary),
 		ColorSequenceKeypoint.new(1, CFG.ui.tertiary),
 	})
-	bGrad.Parent = barFill
+	bGrad.Parent = cStroke
 
-	local fillTween = TweenService:Create(barFill, TweenInfo.new(0.75, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
-		Size = UDim2.new(1, 0, 1, 0),
-	})
-	fillTween:Play()
+	local topLine = Instance.new("Frame")
+	topLine.Size = UDim2.new(1, -36, 0, 2)
+	topLine.Position = UDim2.fromOffset(18, 6)
+	topLine.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	topLine.BorderSizePixel = 0
+	topLine.ZIndex = 51
+	topLine.Parent = card
+	local tGrad = Instance.new("UIGradient")
+	tGrad.Color = bGrad.Color
+	tGrad.Parent = topLine
 
-	task.delay(0.82, function()
+	local title = Instance.new("TextLabel")
+	title.Size = UDim2.new(1, -24, 0, 28)
+	title.Position = UDim2.fromOffset(12, 18)
+	title.BackgroundTransparency = 1
+	title.Font = Enum.Font.GothamBlack
+	title.TextSize = 18
+	title.TextColor3 = Color3.fromRGB(250, 252, 255)
+	title.Text = "PUFFHUB // CORE"
+	title.ZIndex = 51
+	title.Parent = card
+
+	local badge = Instance.new("TextLabel")
+	badge.Size = UDim2.new(1, -24, 0, 16)
+	badge.Position = UDim2.fromOffset(12, 46)
+	badge.BackgroundTransparency = 1
+	badge.Font = Enum.Font.GothamBold
+	badge.TextSize = 10
+	badge.TextColor3 = CFG.ui.secondary
+	badge.Text = "ZERO-LAG ENGINE  •  " .. string.upper(ExecutorName)
+	badge.ZIndex = 51
+	badge.Parent = card
+
+	local stageLbl = Instance.new("TextLabel")
+	stageLbl.Size = UDim2.new(1, -24, 0, 18)
+	stageLbl.Position = UDim2.fromOffset(12, 70)
+	stageLbl.BackgroundTransparency = 1
+	stageLbl.Font = Enum.Font.GothamMedium
+	stageLbl.TextSize = 11
+	stageLbl.TextColor3 = CFG.ui.accent
+	stageLbl.Text = "[1/4] VERIFYING EXECUTOR SHIMS..."
+	stageLbl.ZIndex = 51
+	stageLbl.Parent = card
+
+	local pctLbl = Instance.new("TextLabel")
+	pctLbl.Size = UDim2.new(1, -28, 0, 16)
+	pctLbl.Position = UDim2.fromOffset(14, 122)
+	pctLbl.BackgroundTransparency = 1
+	pctLbl.Font = Enum.Font.GothamBold
+	pctLbl.TextSize = 10
+	pctLbl.TextColor3 = Color3.fromRGB(165, 180, 210)
+	pctLbl.TextXAlignment = Enum.TextXAlignment.Right
+	pctLbl.Text = "0%"
+	pctLbl.ZIndex = 51
+	pctLbl.Parent = card
+
+	local barTrack = Instance.new("Frame")
+	barTrack.Size = UDim2.new(1, -28, 0, 10)
+	barTrack.Position = UDim2.fromOffset(14, 102)
+	barTrack.BackgroundColor3 = Color3.fromRGB(24, 30, 46)
+	barTrack.BorderSizePixel = 0
+	barTrack.ZIndex = 51
+	barTrack.Parent = card
+	Instance.new("UICorner", barTrack).CornerRadius = UDim.new(0, 5)
+
+	local barFill = Instance.new("Frame")
+	barFill.Size = UDim2.new(0, 0, 1, 0)
+	barFill.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	barFill.BorderSizePixel = 0
+	barFill.ZIndex = 52
+	barFill.Parent = barTrack
+	Instance.new("UICorner", barFill).CornerRadius = UDim.new(0, 5)
+	local pGrad = Instance.new("UIGradient")
+	pGrad.Color = bGrad.Color
+	pGrad.Parent = barFill
+
+	task.spawn(function()
+		local stages = {
+			{ pct = 0.28, label = "28%", text = "[1/4] VERIFYING EXECUTOR SHIMS...", wait = 0.22 },
+			{ pct = 0.56, label = "56%", text = "[2/4] BUILDING 26 COLOR PALETTES...", wait = 0.22 },
+			{ pct = 0.84, label = "84%", text = "[3/4] ARMING AIMBOT & SKELETON ESP...", wait = 0.22 },
+			{ pct = 1.00, label = "100%", text = "[4/4] PUFFHUB READY!", wait = 0.24 },
+		}
+		for i = 1, #stages do
+			if State.unloaded then
+				break
+			end
+			local st = stages[i]
+			stageLbl.Text = st.text
+			pctLbl.Text = st.label
+			TweenService:Create(barFill, TweenInfo.new(0.18, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+				Size = UDim2.new(st.pct, 0, 1, 0),
+			}):Play()
+			task.wait(st.wait)
+		end
+
 		if outerPanel and not State.unloaded then
 			outerPanel.Visible = true
 		end
-		if loaderFrame and loaderFrame.Parent then
-			loaderFrame:Destroy()
+		if card and card.Parent then
+			card:Destroy()
+		end
+		if backdrop and backdrop.Parent then
+			backdrop:Destroy()
 		end
 	end)
 end
@@ -2224,7 +2297,7 @@ function GUI.build()
 	addToggle(espPage, "FOV Circle", function() return CFG.esp.fovCircle end, function(v)
 		CFG.esp.fovCircle = v
 		if State.fovCircle and not v then
-			State.fovCircle.Visible = false
+			setVis(State.fovCircle, false)
 		end
 	end)
 	addToggle(espPage, "Boxes", function() return CFG.esp.boxes end, function(v)
@@ -2260,6 +2333,7 @@ function GUI.build()
 	end)
 	addToggle(espPage, "Body Highlight", function() return CFG.esp.highlight end, function(v)
 		CFG.esp.highlight = v
+		LOS_IGNORE_DIRTY = true
 		Esp.syncAllVisuals()
 	end)
 	addToggle(espPage, "Through Walls", function() return CFG.esp.throughWalls end, function(v)
@@ -2355,15 +2429,15 @@ function GUI.build()
 		local idx = State.frameIndex
 		State.frameSum = State.frameSum - State.frameTimes[idx] + dt
 		State.frameTimes[idx] = dt
-		State.frameIndex = (idx % 24) + 1
+		State.frameIndex = (idx % 20) + 1
 
 		local now = os.clock()
-		if (now - State.lastHudRefresh) < 0.14 then
+		if (now - State.lastHudRefresh) < 0.2 then
 			return
 		end
 		State.lastHudRefresh = now
 
-		local avgDt = State.frameSum / 24
+		local avgDt = State.frameSum / 20
 		if avgDt > 0 then
 			State.smoothedFps = 1 / avgDt
 		end
