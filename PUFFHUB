@@ -1,4 +1,4 @@
--- PUFFHUB | Roblox / Luau | Head-Lock Aimbot (No 100-Strength Snap Bug) + 0-100 Strength + Touch Passkey + 16 Themes
+-- PUFFHUB | Roblox / Luau | Phone (Touch) + PC (Mouse/Key) + Auto Aim + Head Lock + 0-100 Strength
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -72,6 +72,7 @@ end
 local CFG = {
 	aimbot = {
 		enabled = true,
+		autoAim = true, -- works automatically on both phone & PC without holding a key
 		stickyLock = true,
 		assistWhileFiring = true,
 		ignoreTeammates = true,
@@ -254,7 +255,7 @@ local State = {
 }
 
 -- ============================================================================
--- UTILITY FUNCTIONS
+-- UTILITY FUNCTIONS (PHONE TOUCH + PC POINTER SAFE)
 -- ============================================================================
 local function isFiniteNumber(n)
 	return type(n) == "number" and n == n and n > -math.huge and n < math.huge
@@ -264,9 +265,24 @@ local function isFiniteVec3(v)
 	return typeof(v) == "Vector3" and isFiniteNumber(v.X) and isFiniteNumber(v.Y) and isFiniteNumber(v.Z)
 end
 
-local function getMouseVec2()
+local function getPointerVec2(input)
+	if input and typeof(input.Position) == "Vector3" then
+		return Vector2.new(input.Position.X, input.Position.Y)
+	end
+	for touchObj in pairs(State.activeTouches) do
+		if touchObj and typeof(touchObj.Position) == "Vector3" then
+			return Vector2.new(touchObj.Position.X, touchObj.Position.Y)
+		end
+	end
 	local loc = UserInputService:GetMouseLocation()
 	return Vector2.new(loc.X, loc.Y)
+end
+
+local function hasAnyTouch()
+	for _ in pairs(State.activeTouches) do
+		return true
+	end
+	return false
 end
 
 local function matchesConfiguredKey(input)
@@ -768,7 +784,7 @@ function Util.refreshAllPlayers(force)
 end
 
 -- ============================================================================
--- ALWAYS-HEAD AIMBOT (NO 100-STRENGTH SNAP BUG) & TOUCH PASSKEY
+-- PHONE + PC + AUTO AIMBOT (ALWAYS-HEAD, NO SNAP BUG)
 -- ============================================================================
 local function pickHeadPartFromCharacter(model)
 	if not model then
@@ -810,7 +826,10 @@ local function checkVisibilityToPart(targetChar, origin, targetPos, rec, now)
 end
 
 local function isAimEngaged()
-	if State.holdingAim or State.touchPasskeyActive then
+	if CFG.aimbot.autoAim and State.activeTargetPart ~= nil then
+		return true
+	end
+	if State.holdingAim or State.touchPasskeyActive or hasAnyTouch() then
 		return true
 	end
 	if CFG.aimbot.assistWhileFiring and State.firingActive then
@@ -820,10 +839,7 @@ local function isAimEngaged()
 	if typeof(k) == "EnumItem" then
 		if k.EnumType == Enum.UserInputType then
 			if k == Enum.UserInputType.Touch then
-				for _ in pairs(State.activeTouches) do
-					return true
-				end
-				return false
+				return hasAnyTouch()
 			end
 			return UserInputService:IsMouseButtonPressed(k)
 		elseif k.EnumType == Enum.KeyCode then
@@ -1001,7 +1017,7 @@ function Aimbot.applyCameraStep(dt)
 	local rangeFactor = (distStuds < 25) and 1.25 or ((distStuds > 150) and 0.85 or 1.0)
 	local sm = math.clamp(CFG.aimbot.smooth, 0.05, 1.0)
 
-	-- Never hard-snap alpha = 1 so shooting and server hit validation stay uninterrupted at 100 strength
+	-- Bounded per-frame step preserves hit/damage registration at 100 strength on both phone and PC
 	local maxAlpha = math.clamp(0.15 + str01 * 0.70, 0.05, 0.85)
 	local baseRate = (5.0 + sm * 36.0) * (0.15 + str01 * 2.10) * rangeFactor
 	local alpha = math.clamp(1 - math.exp(-baseRate * stepDt), 0.01, maxAlpha)
@@ -1603,7 +1619,7 @@ function Skins.restoreOriginals()
 end
 
 -- ============================================================================
--- TOAST QUEUE (MAX 3) & LOW-LAG MULTI-COLOR GUI (16 PALETTES)
+-- TOAST QUEUE (MAX 3) & PHONE/PC MULTI-COLOR GUI (16 PALETTES)
 -- ============================================================================
 local ToastContainer = nil
 local ActiveToasts = {}
@@ -1982,30 +1998,30 @@ function GUI.build()
 	end)
 
 	local activeDragTarget = nil
-	local dragOriginMouse = VEC2_ZERO
+	local dragOriginPointer = VEC2_ZERO
 	local dragOriginPos = VEC2_ZERO
 
-	local function startDrag(targetFrame)
+	local function startDrag(targetFrame, inputObj)
 		activeDragTarget = targetFrame
-		dragOriginMouse = getMouseVec2()
+		dragOriginPointer = getPointerVec2(inputObj)
 		dragOriginPos = Vector2.new(targetFrame.Position.X.Offset, targetFrame.Position.Y.Offset)
 	end
 
 	Util.connect(dragHandle.MouseButton1Down, function()
-		startDrag(outer)
+		startDrag(outer, nil)
 	end)
 	Util.connect(dragHandle.InputBegan, function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			startDrag(outer)
+			startDrag(outer, input)
 		end
 	end)
 
 	Util.connect(pillDragBtn.MouseButton1Down, function()
-		startDrag(pill)
+		startDrag(pill, nil)
 	end)
 	Util.connect(pillDragBtn.InputBegan, function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			startDrag(pill)
+			startDrag(pill, input)
 		end
 	end)
 
@@ -2014,8 +2030,8 @@ function GUI.build()
 			return
 		end
 		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-			local curMouse = getMouseVec2()
-			local delta = curMouse - dragOriginMouse
+			local curPtr = getPointerVec2(input)
+			local delta = curPtr - dragOriginPointer
 			local vp = (Workspace.CurrentCamera or CAM) and (Workspace.CurrentCamera or CAM).ViewportSize or Vector2.new(1920, 1080)
 			local maxX = math.max(0, vp.X - activeDragTarget.AbsoluteSize.X)
 			local maxY = math.max(0, vp.Y - activeDragTarget.AbsoluteSize.Y)
@@ -2073,7 +2089,7 @@ function GUI.build()
 	targetLbl.TextColor3 = Color3.fromRGB(170, 185, 212)
 	targetLbl.TextXAlignment = Enum.TextXAlignment.Left
 	targetLbl.TextTruncate = Enum.TextTruncate.AtEnd
-	targetLbl.Text = "AIM: HEAD LOCK  |  STR: 90/100  |  TARGET: NONE"
+	targetLbl.Text = "AIM: AUTO + HEAD  |  STR: 90/100  |  TARGET: NONE"
 	targetLbl.Parent = statusStrip
 
 	local tabBar = Instance.new("Frame")
@@ -2346,20 +2362,20 @@ function GUI.build()
 		updateFromVal(getter())
 
 		local sliding = false
-		local function applyMouseToSlider()
-			local m = getMouseVec2()
-			local relX = math.clamp(m.X - track.AbsolutePosition.X, 0, trackW)
+		local function applyPointerToSlider(inputObj)
+			local p = getPointerVec2(inputObj)
+			local relX = math.clamp(p.X - track.AbsolutePosition.X, 0, trackW)
 			updateFromVal(minVal + (relX / trackW) * (maxVal - minVal))
 		end
 
 		Util.connect(hitArea.MouseButton1Down, function()
 			sliding = true
-			applyMouseToSlider()
+			applyPointerToSlider(nil)
 		end)
 		Util.connect(hitArea.InputBegan, function(input)
 			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 				sliding = true
-				applyMouseToSlider()
+				applyPointerToSlider(input)
 			end
 		end)
 		Util.connect(knob.MouseButton1Down, function()
@@ -2367,7 +2383,7 @@ function GUI.build()
 		end)
 		Util.connect(UserInputService.InputChanged, function(input)
 			if sliding and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-				applyMouseToSlider()
+				applyPointerToSlider(input)
 			end
 		end)
 		Util.connect(UserInputService.InputEnded, function(input)
@@ -2435,8 +2451,9 @@ function GUI.build()
 
 	-- AIM TAB
 	local aimPage = pages[1]
-	addSection(aimPage, "Always-Head Aimbot")
+	addSection(aimPage, "Phone + PC + Auto Head Aimbot")
 	addToggle(aimPage, "Aimbot Enabled", function() return CFG.aimbot.enabled end, function(v) CFG.aimbot.enabled = v end)
+	addToggle(aimPage, "Auto Aim (Phone + PC)", function() return CFG.aimbot.autoAim end, function(v) CFG.aimbot.autoAim = v end)
 	addToggle(aimPage, "Sticky Target Lock", function() return CFG.aimbot.stickyLock end, function(v) CFG.aimbot.stickyLock = v end)
 	addToggle(aimPage, "Assist While Firing", function() return CFG.aimbot.assistWhileFiring end, function(v) CFG.aimbot.assistWhileFiring = v end)
 	addSlider(aimPage, "Aim Strength (0-100)", 0, 100, function() return CFG.aimbot.strength end, function(v) CFG.aimbot.strength = v end, "%.0f")
@@ -2611,7 +2628,7 @@ function GUI.build()
 			targetLbl.Text = string.format("LOCK: %s [HEAD]  |  STR: %.0f  |  FOV: %.0f", tName, CFG.aimbot.strength, CFG.aimbot.fov)
 			targetLbl.TextColor3 = CFG.ui.accent
 		elseif CFG.aimbot.enabled then
-			targetLbl.Text = string.format("AIM: HEAD LOCK  |  STR: %.0f  |  RNG: %.0f", CFG.aimbot.strength, CFG.aimbot.maxDist)
+			targetLbl.Text = string.format("AIM: %s + HEAD  |  STR: %.0f", CFG.aimbot.autoAim and "AUTO" or "MANUAL", CFG.aimbot.strength)
 			targetLbl.TextColor3 = Color3.fromRGB(170, 185, 212)
 		else
 			targetLbl.Text = "AIM: OFF"
@@ -2666,7 +2683,7 @@ Dispatcher.register("Stats", function(dt)
 end)
 
 -- ============================================================================
--- INPUT LISTENERS (KEYBOARD + MOUSE + TOUCH PASSKEY), AIM LOCK & UNLOAD
+-- INPUT LISTENERS (KEYBOARD + MOUSE + TOUCH), AIM LOCK & UNLOAD
 -- ============================================================================
 Util.connect(UserInputService.InputBegan, function(input)
 	if State.unloaded then
@@ -2708,12 +2725,7 @@ Util.connect(UserInputService.InputEnded, function(input)
 	end
 	if input.UserInputType == Enum.UserInputType.Touch then
 		State.activeTouches[input] = nil
-		local anyTouch = false
-		for _ in pairs(State.activeTouches) do
-			anyTouch = true
-			break
-		end
-		if not anyTouch then
+		if not hasAnyTouch() then
 			State.touchPasskeyActive = false
 		end
 	end
@@ -2742,12 +2754,7 @@ end)
 
 Util.connect(UserInputService.TouchEnded, function(touch)
 	State.activeTouches[touch] = nil
-	local anyTouch = false
-	for _ in pairs(State.activeTouches) do
-		anyTouch = true
-		break
-	end
-	if not anyTouch then
+	if not hasAnyTouch() then
 		State.touchPasskeyActive = false
 		if CFG.aimbot.key == Enum.UserInputType.Touch then
 			State.holdingAim = false
