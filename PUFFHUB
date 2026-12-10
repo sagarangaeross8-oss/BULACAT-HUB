@@ -1,4 +1,4 @@
--- PUFFHUB | Roblox / Luau | Zero-Lag RIVALS Aimbot + Always-On Spam-Fire Safe + Full ESP + Remote + 26 UI Palettes + Cool Loader
+-- PUFFHUB | Roblox / Luau | RIVALS Aimbot + Damage-Safe + Strict Match Roster + Zero-Lag ESP + 26 UI Palettes + Cool Loader
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -37,11 +37,6 @@ end
 
 H.protect = detectFeature("protect_gui", (typeof(syn) == "table" and syn.protect_gui) or (typeof(protect_gui) == "function" and protect_gui))
 H.gethui = detectFeature("gethui", (typeof(gethui) == "function" and gethui) or (typeof(syn) == "table" and syn.get_hui))
-H.hookfunction = detectFeature("hookfunction", (typeof(hookfunction) == "function" and hookfunction) or (typeof(replaceclosure) == "function" and replaceclosure))
-H.getnamecallmethod = detectFeature("getnamecallmethod", (typeof(getnamecallmethod) == "function" and getnamecallmethod))
-H.getrawmetatable = detectFeature("getrawmetatable", (typeof(getrawmetatable) == "function" and getrawmetatable))
-H.setreadonly = detectFeature("setreadonly", (typeof(setreadonly) == "function" and setreadonly))
-H.newcclosure = detectFeature("newcclosure", (typeof(newcclosure) == "function" and newcclosure) or function(f) return f end)
 H.identifyexecutor = detectFeature("identifyexecutor", (typeof(identifyexecutor) == "function" and identifyexecutor) or (typeof(getexecutorname) == "function" and getexecutorname))
 
 local ExecutorName = "Executor"
@@ -75,8 +70,8 @@ local CFG = {
 		assistWhileFiring = true,
 		ignoreTeammates = true,
 		includeDummies = false,
-		fov = 175,
-		strength = 80, -- 0 to 100 (AimAssist)
+		fov = 190,
+		strength = 85, -- 0 to 100
 		maxDist = 2500,
 		hitbox = "Head",
 		key = Enum.UserInputType.MouseButton2,
@@ -97,7 +92,6 @@ local CFG = {
 	remote = {
 		enabled = false,
 		teammateGuard = false,
-		hooks = {},
 	},
 	ui = {
 		accent = Color3.fromRGB(0, 225, 255),
@@ -141,7 +135,6 @@ local Team = {}
 local Hooks = {}
 local Aimbot = {}
 local Esp = {}
-local Remote = {}
 local Toast = {}
 local GUI = {}
 local Dispatcher = {}
@@ -221,12 +214,9 @@ local State = {
 	lpHum = nil,
 	lpRoot = nil,
 	fovCircle = nil,
-	fovVis = false,
 	fovRadiusCached = -1,
 	fovCenterVec = VEC2_ZERO,
 	tracerFromVec = VEC2_ZERO,
-	namecallInstalled = false,
-	oldNamecall = nil,
 	hookChain = {},
 }
 
@@ -254,6 +244,27 @@ end
 
 local function isFiniteVec3(v)
 	return typeof(v) == "Vector3" and isFiniteNumber(v.X) and isFiniteNumber(v.Y) and isFiniteNumber(v.Z)
+end
+
+local function isActiveMatchCharacter(plr, char)
+	if not plr or plr.Parent ~= Players or plr == LP then
+		return false
+	end
+	if typeof(char) ~= "Instance" or not char:IsA("Model") or char.Parent == nil then
+		return false
+	end
+	if not char:IsDescendantOf(Workspace) then
+		return false
+	end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then
+		return false
+	end
+	local root = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso")
+	if not root or not root:IsA("BasePart") then
+		return false
+	end
+	return true
 end
 
 local function getPointerVec2(input)
@@ -330,39 +341,6 @@ function Util.getPingMs()
 		State.lastPing = val
 	end
 	return State.lastPing
-end
-
-function Util.resolvePlayerFromArg(arg)
-	if typeof(arg) == "Instance" then
-		if arg:IsA("Player") then
-			return arg
-		end
-		if arg:IsA("BasePart") or arg:IsA("Model") then
-			for plr, rec in pairs(State.playerRecords) do
-				if rec.character and (arg == rec.character or arg:IsDescendantOf(rec.character)) then
-					return plr
-				end
-			end
-		end
-	elseif typeof(arg) == "Vector3" and isFiniteVec3(arg) then
-		local bestPlr = nil
-		local bestDistSq = 49
-		for plr, rec in pairs(State.playerRecords) do
-			local root = rec.root
-			if root and root.Parent then
-				local dx = root.Position.X - arg.X
-				local dy = root.Position.Y - arg.Y
-				local dz = root.Position.Z - arg.Z
-				local dSq = dx * dx + dy * dy + dz * dz
-				if dSq < bestDistSq then
-					bestDistSq = dSq
-					bestPlr = plr
-				end
-			end
-		end
-		return bestPlr
-	end
-	return nil
 end
 
 function Util.buildBonePairs(character)
@@ -661,7 +639,7 @@ function Esp.destroyRecordDrawings(rec)
 end
 
 function Util.refreshCharacterRecord(plr, rec, char)
-	rec.character = char
+	rec.character = nil
 	rec.bonePairs = {}
 	rec.head = nil
 	rec.root = nil
@@ -670,15 +648,16 @@ function Util.refreshCharacterRecord(plr, rec, char)
 	rec.displayName = plr.DisplayName ~= "" and plr.DisplayName or plr.Name
 	LOS_IGNORE_DIRTY = true
 	Team.destroyHighlight(rec)
+	Esp.hideRecordDrawings(rec)
 
-	if not char or not char.Parent then
-		Esp.hideRecordDrawings(rec)
+	if not isActiveMatchCharacter(plr, char) then
 		return
 	end
 
+	rec.character = char
 	rec.humanoid = char:FindFirstChildOfClass("Humanoid")
 	rec.head = char:FindFirstChild("Head")
-	rec.root = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChildWhichIsA("BasePart")
+	rec.root = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso")
 	rec.upperTorso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
 	rec.bonePairs = Util.buildBonePairs(char)
 	rec.dirty = true
@@ -686,7 +665,7 @@ function Util.refreshCharacterRecord(plr, rec, char)
 end
 
 function Util.addPlayerRecord(plr)
-	if plr == LP or State.playerRecords[plr] then
+	if plr == LP or plr.Parent ~= Players or State.playerRecords[plr] then
 		return
 	end
 	local rec = {
@@ -712,9 +691,11 @@ function Util.addPlayerRecord(plr)
 	local charConn = plr.CharacterAdded:Connect(function(char)
 		Util.refreshCharacterRecord(plr, rec, char)
 		task.defer(function()
-			if State.playerRecords[plr] == rec and rec.character == char then
-				if not rec.head then rec.head = char:FindFirstChild("Head") end
-				if not rec.root then rec.root = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChildWhichIsA("BasePart") end
+			if State.playerRecords[plr] == rec and isActiveMatchCharacter(plr, char) then
+				rec.character = char
+				rec.humanoid = char:FindFirstChildOfClass("Humanoid")
+				rec.head = char:FindFirstChild("Head")
+				rec.root = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso")
 				rec.bonePairs = Util.buildBonePairs(char)
 				LOS_IGNORE_DIRTY = true
 				Team.classifyPlayer(plr, rec)
@@ -757,7 +738,7 @@ end
 
 function Util.refreshAllPlayers(force)
 	local now = os.clock()
-	if not force and (now - State.lastRefresh) < 1.0 then
+	if not force and (now - State.lastRefresh) < 0.8 then
 		return
 	end
 	State.lastRefresh = now
@@ -769,7 +750,7 @@ function Util.refreshAllPlayers(force)
 	local list = Players:GetPlayers()
 	for i = 1, #list do
 		local p = list[i]
-		if p ~= LP and not State.playerRecords[p] then
+		if p ~= LP and p.Parent == Players and not State.playerRecords[p] then
 			Util.addPlayerRecord(p)
 		end
 	end
@@ -777,33 +758,33 @@ function Util.refreshAllPlayers(force)
 	Util.getPingMs()
 
 	for plr, rec in pairs(State.playerRecords) do
-		if plr.Parent ~= Players then
+		if plr.Parent ~= Players or plr == LP then
 			Util.removePlayerRecord(plr)
 		else
 			local resolvedChar = plr.Character
-			if not resolvedChar then
-				local wsChar = Workspace:FindFirstChild(plr.Name)
-				if wsChar and wsChar:IsA("Model") and wsChar:FindFirstChildOfClass("Humanoid") then
-					resolvedChar = wsChar
+			if not isActiveMatchCharacter(plr, resolvedChar) then
+				if rec.character ~= nil then
+					Util.refreshCharacterRecord(plr, rec, nil)
 				end
-			end
-			if resolvedChar ~= rec.character then
-				Util.refreshCharacterRecord(plr, rec, resolvedChar)
-			elseif resolvedChar and #rec.bonePairs == 0 then
-				rec.bonePairs = Util.buildBonePairs(resolvedChar)
-			end
-			if rec.dirty then
-				Team.classifyPlayer(plr, rec)
+			else
+				if resolvedChar ~= rec.character then
+					Util.refreshCharacterRecord(plr, rec, resolvedChar)
+				elseif #rec.bonePairs == 0 then
+					rec.bonePairs = Util.buildBonePairs(resolvedChar)
+				end
+				if rec.dirty then
+					Team.classifyPlayer(plr, rec)
+				end
 			end
 		end
 	end
 end
 
 -- ============================================================================
--- RIVALS AIMBOT (NO-WALL LOS + CLOSE-SAFE AIM ASSIST + SPAM-FIRE ALWAYS ON)
+-- RIVALS AIMBOT (STRICT MATCH TARGETS + STRONG ASSIST + SPAM-FIRE SAFE)
 -- ============================================================================
 local function resolveAimPartFromModel(model, rec)
-	if not model then
+	if not model or not model.Parent or not model:IsDescendantOf(Workspace) then
 		return nil, nil
 	end
 	local hum = (rec and rec.humanoid and rec.humanoid.Parent == model) and rec.humanoid or model:FindFirstChildOfClass("Humanoid")
@@ -883,7 +864,7 @@ function Aimbot.scanTargets()
 		return
 	end
 	local now = os.clock()
-	if (now - State.lastScan) < 0.07 then
+	if (now - State.lastScan) < 0.055 then
 		return
 	end
 	State.lastScan = now
@@ -918,11 +899,14 @@ function Aimbot.scanTargets()
 	local bestTarget = nil
 
 	for plr, rec in pairs(State.playerRecords) do
+		if plr.Parent ~= Players or plr == LP then
+			continue
+		end
 		if CFG.aimbot.ignoreTeammates and rec.isTeammate then
 			continue
 		end
-		local char = rec.character or plr.Character
-		if not char or char == State.lpChar or not char.Parent then
+		local char = rec.character
+		if not isActiveMatchCharacter(plr, char) then
 			continue
 		end
 		local part, hum = resolveAimPartFromModel(char, rec)
@@ -984,10 +968,22 @@ function Aimbot.applyCameraStep()
 		return
 	end
 
+	local tPlr = State.activeTargetPlayer
 	local tPart = State.activeTargetPart
-	if not tPart or not tPart.Parent then
+	local tModel = State.activeTargetModel
+	if not tPlr or tPlr.Parent ~= Players or not tPart or not tPart.Parent or not tModel or not tModel:IsDescendantOf(Workspace) then
 		return
 	end
+	local tHum = tModel:FindFirstChildOfClass("Humanoid")
+	if not tHum or tHum.Health <= 0 then
+		State.activeTargetPlayer = nil
+		State.activeTargetLabel = nil
+		State.activeTargetModel = nil
+		State.activeTargetPart = nil
+		State.desiredAimPos = nil
+		return
+	end
+
 	local targetWorldPos = tPart.Position
 	if not isFiniteVec3(targetWorldPos) then
 		return
@@ -1001,15 +997,17 @@ function Aimbot.applyCameraStep()
 
 	local camPos = CAM.CFrame.Position
 	local dist = (targetWorldPos - camPos).Magnitude
-	if dist < 2.5 then
+	if dist < 2.2 then
 		return
 	end
 
 	local sinceFire = os.clock() - State.lastFireTime
-	local spamDamp = (sinceFire < 0.03) and 0.65 or 1.0
+	local spamDamp = (sinceFire < 0.025) and 0.85 or 1.0
 	local lookGoal = CFrame.lookAt(camPos, targetWorldPos)
-	local closeRangeScale = (dist < 9.0) and math.clamp(dist / 9.0, 0.35, 1.0) or 1.0
-	local alpha = math.clamp((assistPct * 0.009) * closeRangeScale * spamDamp, 0, 0.92)
+	local closeRangeScale = (dist < 8.0) and math.clamp(dist / 8.0, 0.45, 1.0) or 1.0
+	-- Stronger pull curve while still lerping cleanly without breaking hit registration
+	local power = math.clamp((assistPct / 100) ^ 0.82, 0, 1)
+	local alpha = math.clamp(power * 0.96 * closeRangeScale * spamDamp, 0, 0.97)
 
 	CAM.CFrame = CAM.CFrame:Lerp(lookGoal, alpha)
 end
@@ -1080,9 +1078,17 @@ function Esp.tick()
 		end
 
 		local char = rec.character
-		local root = rec.root or (char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChildWhichIsA("BasePart")))
-		local hum = rec.humanoid or (char and char:FindFirstChildOfClass("Humanoid"))
-		if not char or not root or not hum or hum.Health <= 0 or not root.Parent then
+		if not isActiveMatchCharacter(plr, char) then
+			Esp.hideRecordDrawings(rec)
+			if rec.highlight then
+				rec.highlight.Enabled = false
+			end
+			continue
+		end
+
+		local root = rec.root or char:FindFirstChild("HumanoidRootPart") or char:FindFirstChildWhichIsA("BasePart")
+		local hum = rec.humanoid or char:FindFirstChildOfClass("Humanoid")
+		if not root or not hum or hum.Health <= 0 or not root.Parent then
 			Esp.hideRecordDrawings(rec)
 			if rec.highlight then
 				rec.highlight.Enabled = false
@@ -1220,73 +1226,6 @@ function Esp.tick()
 				setVis(esp.bones[i], false)
 			end
 		end
-	end
-end
-
--- ============================================================================
--- SAFE REMOTE HOOKS (OPT-IN ONLY; NEVER BREAKS NORMAL SHOOTING/DAMAGE)
--- ============================================================================
-local function isWeaponRemoteName(name)
-	return string.find(name, "Fire") ~= nil
-		or string.find(name, "Shoot") ~= nil
-		or string.find(name, "Attack") ~= nil
-		or string.find(name, "Weapon") ~= nil
-end
-
-function Remote.installHooks()
-	if State.namecallInstalled then
-		return
-	end
-	local mt = H.getrawmetatable(game)
-	if not mt or type(mt.__namecall) ~= "function" then
-		return
-	end
-	local orig = mt.__namecall
-	State.oldNamecall = orig
-
-	local wrapped = H.newcclosure(function(self, ...)
-		if State.unloaded then
-			return orig(self, ...)
-		end
-		local method = H.getnamecallmethod()
-		if method == "FireServer" or method == "InvokeServer" then
-			local remoteName = typeof(self) == "Instance" and self.Name or ""
-			if CFG.remote.teammateGuard and isWeaponRemoteName(remoteName) then
-				local firstArg = select(1, ...)
-				local resolvedPlr = Util.resolvePlayerFromArg(firstArg)
-				if resolvedPlr and State.playerRecords[resolvedPlr] and State.playerRecords[resolvedPlr].isTeammate then
-					Toast.push("[PUFFHUB] teammate guard")
-					return nil
-				end
-			end
-
-			local transform = CFG.remote.enabled and CFG.remote.hooks[remoteName]
-			if type(transform) == "function" then
-				local ok, newArgs = pcall(transform, self, ...)
-				if ok and type(newArgs) == "table" then
-					return orig(self, table.unpack(newArgs))
-				end
-			end
-		end
-
-		return orig(self, ...)
-	end)
-
-	local ok = pcall(function()
-		H.setreadonly(mt, false)
-		mt.__namecall = wrapped
-		H.setreadonly(mt, true)
-	end)
-	if ok then
-		State.namecallInstalled = true
-		Hooks.push(function()
-			pcall(function()
-				H.setreadonly(mt, false)
-				mt.__namecall = orig
-				H.setreadonly(mt, true)
-				State.namecallInstalled = false
-			end)
-		end)
 	end
 end
 
@@ -1917,7 +1856,7 @@ function GUI.build()
 	targetLbl.TextColor3 = Color3.fromRGB(170, 185, 212)
 	targetLbl.TextXAlignment = Enum.TextXAlignment.Left
 	targetLbl.TextTruncate = Enum.TextTruncate.AtEnd
-	targetLbl.Text = "AIM: RIVALS NO-WALL  |  STR: 80/100"
+	targetLbl.Text = "AIM: RIVALS STRICT  |  STR: 85/100"
 	targetLbl.Parent = statusStrip
 
 	local tabBar = Instance.new("Frame")
@@ -2279,7 +2218,7 @@ function GUI.build()
 
 	-- AIM TAB
 	local aimPage = pages[1]
-	addSection(aimPage, "Aimbot (Auto Aim + Firing Assist + Spam-Fire Always On)")
+	addSection(aimPage, "Aimbot (Strong Lock + Spam-Fire Always On)")
 	addToggle(aimPage, "Aimbot Enabled", function() return CFG.aimbot.enabled end, function(v) CFG.aimbot.enabled = v end)
 	addSlider(aimPage, "Aim Strength (0-100)", 0, 100, function() return CFG.aimbot.strength end, function(v) CFG.aimbot.strength = v end, "%.0f")
 	addSlider(aimPage, "FOV Radius", 40, 500, function() return CFG.aimbot.fov end, function(v) CFG.aimbot.fov = v end, "%.0f")
@@ -2341,9 +2280,9 @@ function GUI.build()
 		Esp.syncAllVisuals()
 	end)
 
-	-- REMOTE TAB
+	-- REMOTE TAB (Damage-Safe Mode)
 	local remPage = pages[3]
-	addSection(remPage, "Remotes & Guards")
+	addSection(remPage, "Remotes (Damage-Safe Bypass)")
 	addToggle(remPage, "Arg Rewrite", function() return CFG.remote.enabled end, function(v) CFG.remote.enabled = v end)
 	addToggle(remPage, "Teammate Guard", function() return CFG.remote.teammateGuard end, function(v) CFG.remote.teammateGuard = v end)
 
@@ -2627,7 +2566,6 @@ end
 GUI.build()
 Util.refreshLocalCharacter(LP.Character)
 Util.refreshAllPlayers(true)
-Remote.installHooks()
 
 Util.connect(RunService.RenderStepped, function(dt)
 	Dispatcher.step(dt)
