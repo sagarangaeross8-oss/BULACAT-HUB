@@ -1,4 +1,4 @@
--- PUFFHUB | Roblox / Luau | RIVALS Aimbot + Damage-Safe + Strict Match Roster + Zero-Lag ESP + 26 UI Palettes + Cool Loader
+-- PUFFHUB | Roblox / Luau | RIVALS Aimbot (Always Head + Strict 1v1 Duel Filter) + Damage-Safe + Zero-Lag ESP + 26 Palettes
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -70,14 +70,17 @@ local CFG = {
 		assistWhileFiring = true,
 		ignoreTeammates = true,
 		includeDummies = false,
-		fov = 190,
-		strength = 85, -- 0 to 100
+		duelOnly = true,
+		maxDuelSeparation = 240, -- filters out players in lobby / other arenas in 1v1
+		fov = 210,
+		strength = 92, -- 0 to 100 (stronger head lock)
 		maxDist = 2500,
-		hitbox = "Head",
+		hitbox = "Head", -- Always Head target
 		key = Enum.UserInputType.MouseButton2,
 	},
 	esp = {
 		enabled = true,
+		duelOnly = true,
 		fovCircle = true,
 		boxes = true,
 		names = true,
@@ -236,7 +239,7 @@ local function setColor(obj, c)
 end
 
 -- ============================================================================
--- UTILITY FUNCTIONS (PHONE TOUCH + PC POINTER SAFE)
+-- UTILITY FUNCTIONS (STRICT 1V1 / DUEL ROSTER + PHONE TOUCH + PC SAFE)
 -- ============================================================================
 local function isFiniteNumber(n)
 	return type(n) == "number" and n == n and n > -math.huge and n < math.huge
@@ -246,7 +249,46 @@ local function isFiniteVec3(v)
 	return typeof(v) == "Vector3" and isFiniteNumber(v.X) and isFiniteNumber(v.Y) and isFiniteNumber(v.Z)
 end
 
-local function isActiveMatchCharacter(plr, char)
+local function getAnchorPos()
+	if State.lpRoot and State.lpRoot.Parent and isFiniteVec3(State.lpRoot.Position) then
+		return State.lpRoot.Position
+	end
+	local cam = Workspace.CurrentCamera or CAM
+	if cam and isFiniteVec3(cam.CFrame.Position) then
+		return cam.CFrame.Position
+	end
+	return nil
+end
+
+local function isInSameDuelZone(plr, char, filterEnabled)
+	if not filterEnabled then
+		return true
+	end
+
+	-- Explicit duel/match/lobby attribute mismatches if set by game
+	local myMatch = LP:GetAttribute("MatchId") or LP:GetAttribute("DuelId") or LP:GetAttribute("Arena") or LP:GetAttribute("InMatch")
+	local theirMatch = plr:GetAttribute("MatchId") or plr:GetAttribute("DuelId") or plr:GetAttribute("Arena") or plr:GetAttribute("InMatch")
+	if myMatch ~= nil and theirMatch ~= nil and myMatch ~= theirMatch then
+		return false
+	end
+	if myMatch == true and theirMatch == false then
+		return false
+	end
+
+	local anchor = getAnchorPos()
+	local theirRoot = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso"))
+	if anchor and theirRoot and theirRoot:IsA("BasePart") and isFiniteVec3(theirRoot.Position) then
+		local maxSep = CFG.aimbot.maxDuelSeparation or 240
+		local dist = (theirRoot.Position - anchor).Magnitude
+		if dist > maxSep then
+			return false
+		end
+	end
+
+	return true
+end
+
+local function isActiveMatchCharacter(plr, char, filterDuelZone)
 	if not plr or plr.Parent ~= Players or plr == LP then
 		return false
 	end
@@ -262,6 +304,9 @@ local function isActiveMatchCharacter(plr, char)
 	end
 	local root = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso")
 	if not root or not root:IsA("BasePart") then
+		return false
+	end
+	if filterDuelZone and not isInSameDuelZone(plr, char, true) then
 		return false
 	end
 	return true
@@ -650,7 +695,7 @@ function Util.refreshCharacterRecord(plr, rec, char)
 	Team.destroyHighlight(rec)
 	Esp.hideRecordDrawings(rec)
 
-	if not isActiveMatchCharacter(plr, char) then
+	if not isActiveMatchCharacter(plr, char, false) then
 		return
 	end
 
@@ -691,7 +736,7 @@ function Util.addPlayerRecord(plr)
 	local charConn = plr.CharacterAdded:Connect(function(char)
 		Util.refreshCharacterRecord(plr, rec, char)
 		task.defer(function()
-			if State.playerRecords[plr] == rec and isActiveMatchCharacter(plr, char) then
+			if State.playerRecords[plr] == rec and isActiveMatchCharacter(plr, char, false) then
 				rec.character = char
 				rec.humanoid = char:FindFirstChildOfClass("Humanoid")
 				rec.head = char:FindFirstChild("Head")
@@ -738,7 +783,7 @@ end
 
 function Util.refreshAllPlayers(force)
 	local now = os.clock()
-	if not force and (now - State.lastRefresh) < 0.8 then
+	if not force and (now - State.lastRefresh) < 0.35 then
 		return
 	end
 	State.lastRefresh = now
@@ -762,7 +807,7 @@ function Util.refreshAllPlayers(force)
 			Util.removePlayerRecord(plr)
 		else
 			local resolvedChar = plr.Character
-			if not isActiveMatchCharacter(plr, resolvedChar) then
+			if not isActiveMatchCharacter(plr, resolvedChar, false) then
 				if rec.character ~= nil then
 					Util.refreshCharacterRecord(plr, rec, nil)
 				end
@@ -781,9 +826,9 @@ function Util.refreshAllPlayers(force)
 end
 
 -- ============================================================================
--- RIVALS AIMBOT (STRICT MATCH TARGETS + STRONG ASSIST + SPAM-FIRE SAFE)
+-- RIVALS AIMBOT (ALWAYS HEAD TARGET + STRICT 1V1 DUEL FILTER + STRONG LOCK)
 -- ============================================================================
-local function resolveAimPartFromModel(model, rec)
+local function resolveHeadTargetFromModel(model, rec)
 	if not model or not model.Parent or not model:IsDescendantOf(Workspace) then
 		return nil, nil
 	end
@@ -791,15 +836,13 @@ local function resolveAimPartFromModel(model, rec)
 	if not hum or hum.Health <= 0 then
 		return nil, nil
 	end
-	local part = nil
-	if CFG.aimbot.hitbox == "Head" then
-		part = (rec and rec.head and rec.head.Parent == model and rec.head) or model:FindFirstChild("Head")
+	local head = (rec and rec.head and rec.head.Parent == model and rec.head) or model:FindFirstChild("Head")
+	if head and head:IsA("BasePart") then
+		return head, hum
 	end
-	if not part or not part:IsA("BasePart") then
-		part = model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso") or model:FindFirstChild("HumanoidRootPart")
-	end
-	if part and part:IsA("BasePart") then
-		return part, hum
+	local fallback = model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso") or model:FindFirstChild("HumanoidRootPart")
+	if fallback and fallback:IsA("BasePart") then
+		return fallback, hum
 	end
 	return nil, nil
 end
@@ -864,10 +907,12 @@ function Aimbot.scanTargets()
 		return
 	end
 	local now = os.clock()
-	if (now - State.lastScan) < 0.055 then
+	if (now - State.lastScan) < 0.04 then
 		return
 	end
 	State.lastScan = now
+
+	CFG.aimbot.hitbox = "Head"
 
 	if not CFG.aimbot.enabled then
 		State.activeTargetPlayer = nil
@@ -906,10 +951,10 @@ function Aimbot.scanTargets()
 			continue
 		end
 		local char = rec.character
-		if not isActiveMatchCharacter(plr, char) then
+		if not isActiveMatchCharacter(plr, char, CFG.aimbot.duelOnly) then
 			continue
 		end
-		local part, hum = resolveAimPartFromModel(char, rec)
+		local part, hum = resolveHeadTargetFromModel(char, rec)
 		if not part or not hum or not part.Parent then
 			continue
 		end
@@ -963,19 +1008,15 @@ function Aimbot.applyCameraStep()
 		return
 	end
 
+	CFG.aimbot.hitbox = "Head"
 	local assistPct = CFG.aimbot.strength
 	if not assistPct or assistPct <= 0 then
 		return
 	end
 
 	local tPlr = State.activeTargetPlayer
-	local tPart = State.activeTargetPart
 	local tModel = State.activeTargetModel
-	if not tPlr or tPlr.Parent ~= Players or not tPart or not tPart.Parent or not tModel or not tModel:IsDescendantOf(Workspace) then
-		return
-	end
-	local tHum = tModel:FindFirstChildOfClass("Humanoid")
-	if not tHum or tHum.Health <= 0 then
+	if not tPlr or tPlr.Parent ~= Players or not tModel or not isActiveMatchCharacter(tPlr, tModel, CFG.aimbot.duelOnly) then
 		State.activeTargetPlayer = nil
 		State.activeTargetLabel = nil
 		State.activeTargetModel = nil
@@ -984,7 +1025,18 @@ function Aimbot.applyCameraStep()
 		return
 	end
 
-	local targetWorldPos = tPart.Position
+	local headPart, tHum = resolveHeadTargetFromModel(tModel, State.playerRecords[tPlr])
+	if not headPart or not tHum or tHum.Health <= 0 then
+		State.activeTargetPlayer = nil
+		State.activeTargetLabel = nil
+		State.activeTargetModel = nil
+		State.activeTargetPart = nil
+		State.desiredAimPos = nil
+		return
+	end
+	State.activeTargetPart = headPart
+
+	local targetWorldPos = headPart.Position
 	if not isFiniteVec3(targetWorldPos) then
 		return
 	end
@@ -997,17 +1049,14 @@ function Aimbot.applyCameraStep()
 
 	local camPos = CAM.CFrame.Position
 	local dist = (targetWorldPos - camPos).Magnitude
-	if dist < 2.2 then
+	if dist < 2.0 then
 		return
 	end
 
-	local sinceFire = os.clock() - State.lastFireTime
-	local spamDamp = (sinceFire < 0.025) and 0.85 or 1.0
 	local lookGoal = CFrame.lookAt(camPos, targetWorldPos)
-	local closeRangeScale = (dist < 8.0) and math.clamp(dist / 8.0, 0.45, 1.0) or 1.0
-	-- Stronger pull curve while still lerping cleanly without breaking hit registration
-	local power = math.clamp((assistPct / 100) ^ 0.82, 0, 1)
-	local alpha = math.clamp(power * 0.96 * closeRangeScale * spamDamp, 0, 0.97)
+	local closeRangeScale = (dist < 7.0) and math.clamp(dist / 7.0, 0.55, 1.0) or 1.0
+	local power = math.clamp((assistPct / 100) ^ 0.72, 0, 1)
+	local alpha = math.clamp(power * 0.985 * closeRangeScale, 0, 0.99)
 
 	CAM.CFrame = CAM.CFrame:Lerp(lookGoal, alpha)
 end
@@ -1078,7 +1127,7 @@ function Esp.tick()
 		end
 
 		local char = rec.character
-		if not isActiveMatchCharacter(plr, char) then
+		if not isActiveMatchCharacter(plr, char, CFG.esp.duelOnly) then
 			Esp.hideRecordDrawings(rec)
 			if rec.highlight then
 				rec.highlight.Enabled = false
@@ -1447,7 +1496,7 @@ function GUI.playExecutionLoader(parentGui, outerPanel)
 		local stages = {
 			{ pct = 0.28, label = "28%", text = "[1/4] VERIFYING EXECUTOR SHIMS...", wait = 0.22 },
 			{ pct = 0.56, label = "56%", text = "[2/4] BUILDING 26 COLOR PALETTES...", wait = 0.22 },
-			{ pct = 0.84, label = "84%", text = "[3/4] ARMING AIMBOT & SKELETON ESP...", wait = 0.22 },
+			{ pct = 0.84, label = "84%", text = "[3/4] ARMING HEAD LOCK & DUEL ESP...", wait = 0.22 },
 			{ pct = 1.00, label = "100%", text = "[4/4] PUFFHUB READY!", wait = 0.24 },
 		}
 		for i = 1, #stages do
@@ -1856,7 +1905,7 @@ function GUI.build()
 	targetLbl.TextColor3 = Color3.fromRGB(170, 185, 212)
 	targetLbl.TextXAlignment = Enum.TextXAlignment.Left
 	targetLbl.TextTruncate = Enum.TextTruncate.AtEnd
-	targetLbl.Text = "AIM: RIVALS STRICT  |  STR: 85/100"
+	targetLbl.Text = "AIM: HEAD ONLY [DUEL]  |  STR: 92/100"
 	targetLbl.Parent = statusStrip
 
 	local tabBar = Instance.new("Frame")
@@ -1904,7 +1953,7 @@ function GUI.build()
 		sf.BackgroundTransparency = 1
 		sf.ScrollBarThickness = 4
 		sf.ScrollBarImageColor3 = CFG.ui.accent
-		sf.CanvasSize = UDim2.fromOffset(0, 460)
+		sf.CanvasSize = UDim2.fromOffset(0, 480)
 		sf.Visible = false
 		sf.Parent = contentArea
 		local layout = Instance.new("UIListLayout")
@@ -2218,9 +2267,11 @@ function GUI.build()
 
 	-- AIM TAB
 	local aimPage = pages[1]
-	addSection(aimPage, "Aimbot (Strong Lock + Spam-Fire Always On)")
+	addSection(aimPage, "Aimbot (Always Head + Strict 1v1 Filter)")
 	addToggle(aimPage, "Aimbot Enabled", function() return CFG.aimbot.enabled end, function(v) CFG.aimbot.enabled = v end)
-	addSlider(aimPage, "Aim Strength (0-100)", 0, 100, function() return CFG.aimbot.strength end, function(v) CFG.aimbot.strength = v end, "%.0f")
+	addToggle(aimPage, "Duel Zone Filter (1v1)", function() return CFG.aimbot.duelOnly end, function(v) CFG.aimbot.duelOnly = v end)
+	addSlider(aimPage, "Duel Arena Radius", 80, 600, function() return CFG.aimbot.maxDuelSeparation end, function(v) CFG.aimbot.maxDuelSeparation = v end, "%.0f")
+	addSlider(aimPage, "Head Lock Strength (0-100)", 0, 100, function() return CFG.aimbot.strength end, function(v) CFG.aimbot.strength = v end, "%.0f")
 	addSlider(aimPage, "FOV Radius", 40, 500, function() return CFG.aimbot.fov end, function(v) CFG.aimbot.fov = v end, "%.0f")
 	addSlider(aimPage, "Range (Studs)", 50, 2500, function() return CFG.aimbot.maxDist end, function(v) CFG.aimbot.maxDist = v end, "%.0f")
 	addToggle(aimPage, "Ignore Teammates", function() return CFG.aimbot.ignoreTeammates end, function(v) CFG.aimbot.ignoreTeammates = v end)
@@ -2231,6 +2282,10 @@ function GUI.build()
 	addSection(espPage, "Visuals & Overlays")
 	addToggle(espPage, "ESP Enabled", function() return CFG.esp.enabled end, function(v)
 		CFG.esp.enabled = v
+		Esp.syncAllVisuals()
+	end)
+	addToggle(espPage, "Duel Zone Filter (1v1)", function() return CFG.esp.duelOnly end, function(v)
+		CFG.esp.duelOnly = v
 		Esp.syncAllVisuals()
 	end)
 	addToggle(espPage, "FOV Circle", function() return CFG.esp.fovCircle end, function(v)
@@ -2384,10 +2439,10 @@ function GUI.build()
 
 		local tName = State.activeTargetLabel or (State.activeTargetPlayer and State.activeTargetPlayer.Name)
 		if CFG.aimbot.enabled and tName then
-			targetLbl.Text = string.format("LOCK: %s [%s]  |  STR: %.0f", tName, CFG.aimbot.hitbox, CFG.aimbot.strength)
+			targetLbl.Text = string.format("HEAD LOCK: %s  |  STR: %.0f", tName, CFG.aimbot.strength)
 			targetLbl.TextColor3 = CFG.ui.accent
 		elseif CFG.aimbot.enabled then
-			targetLbl.Text = string.format("AIM: AUTO + %s  |  STR: %.0f", CFG.aimbot.hitbox, CFG.aimbot.strength)
+			targetLbl.Text = string.format("AIM: HEAD ONLY [DUEL]  |  STR: %.0f", CFG.aimbot.strength)
 			targetLbl.TextColor3 = Color3.fromRGB(170, 185, 212)
 		else
 			targetLbl.Text = "AIM: OFF"
