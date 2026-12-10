@@ -1,4 +1,4 @@
--- PUFFHUB | Roblox / Luau | Rivals Client Suite (Zero-Allocation Hot Loop Build)
+-- PUFFHUB | Roblox / Luau | Rivals Client Suite (Freeze-Free Build)
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -74,6 +74,7 @@ local CFG = {
 		enabled = true,
 		ignoreTeammates = true,
 		visibleCheck = true,
+		visInterval = 0.12,
 		silentEnabled = false,
 		silentFov = 110,
 		fov = 140,
@@ -90,10 +91,10 @@ local CFG = {
 		distance = true,
 		healthBar = true,
 		tracers = false,
-		skeleton = true,
+		skeleton = false,
 		highlight = true,
 		throughWalls = true,
-		maxDist = 1200,
+		maxDist = 1000,
 	},
 	movement = {
 		speedEnabled = false,
@@ -156,6 +157,9 @@ local HOSTILE_COLOR = Color3.fromRGB(255, 40, 40)
 local TEAMMATE_COLOR = Color3.fromRGB(60, 130, 255)
 local HP_FILL_COLOR = Color3.fromRGB(65, 245, 120)
 local TOGGLE_OFF_COLOR = Color3.fromRGB(45, 50, 64)
+local VEC2_ZERO = Vector2.zero
+local VEC3_ZERO = Vector3.zero
+local MAX_FORCE_VEC = Vector3.new(1e5, 1e5, 1e5)
 
 local DIST_LUT = table.create(2001, "0 st")
 for i = 0, 2000 do
@@ -213,11 +217,11 @@ local State = {
 	lpRoot = nil,
 	lpParts = nil,
 	fovCircle = nil,
-	fovCenterVec = Vector2.zero,
-	tracerFromVec = Vector2.zero,
+	fovCenterVec = VEC2_ZERO,
+	tracerFromVec = VEC2_ZERO,
 	flyBodyVel = nil,
 	flyBodyGyro = nil,
-	flyMoveVec = Vector3.zero,
+	flyMoveVec = VEC3_ZERO,
 	namecallInstalled = false,
 	oldNamecall = nil,
 	hookChain = {},
@@ -465,8 +469,8 @@ function Esp.createPoolForRecord(rec)
 			line.Thickness = 1.4
 		end
 		bones[i] = line
-		bFrom[i] = Vector2.zero
-		bTo[i] = Vector2.zero
+		bFrom[i] = VEC2_ZERO
+		bTo[i] = VEC2_ZERO
 	end
 
 	local box = Util.newDrawing("Square")
@@ -509,20 +513,20 @@ function Esp.createPoolForRecord(rec)
 
 	rec.esp = {
 		box = box,
-		boxPos = Vector2.zero,
-		boxSize = Vector2.zero,
+		boxPos = VEC2_ZERO,
+		boxSize = VEC2_ZERO,
 		name = nameObj,
-		namePos = Vector2.zero,
+		namePos = VEC2_ZERO,
 		distance = distObj,
-		distPos = Vector2.zero,
+		distPos = VEC2_ZERO,
 		healthOutline = hpOutline,
-		hpOutPos = Vector2.zero,
-		hpOutSize = Vector2.zero,
+		hpOutPos = VEC2_ZERO,
+		hpOutSize = VEC2_ZERO,
 		healthFill = hpFill,
-		hpFillPos = Vector2.zero,
-		hpFillSize = Vector2.zero,
+		hpFillPos = VEC2_ZERO,
+		hpFillSize = VEC2_ZERO,
 		tracer = tracer,
-		tracerTo = Vector2.zero,
+		tracerTo = VEC2_ZERO,
 		bones = bones,
 		boneFrom = bFrom,
 		boneTo = bTo,
@@ -577,6 +581,8 @@ function Util.refreshCharacterRecord(plr, rec, char)
 	rec.root = nil
 	rec.upperTorso = nil
 	rec.humanoid = nil
+	rec.visCached = true
+	rec.lastVisCheck = 0
 	rec.displayName = plr.DisplayName ~= "" and plr.DisplayName or plr.Name
 	Team.destroyHighlight(rec)
 
@@ -608,6 +614,8 @@ function Util.addPlayerRecord(plr)
 		upperTorso = nil,
 		bonePairs = {},
 		isTeammate = false,
+		visCached = true,
+		lastVisCheck = 0,
 		dirty = true,
 		esp = nil,
 		highlight = nil,
@@ -685,7 +693,7 @@ function Util.refreshAllPlayers(force)
 end
 
 -- ============================================================================
--- AIMBOT-PREDICT & SILENT AIM (ZERO PER-FRAME ALLOCATIONS)
+-- AIMBOT-PREDICT & SILENT AIM (THROTTLED VISIBILITY, ZERO PER-FRAME ALLOCS)
 -- ============================================================================
 local function getHitboxPart(rec)
 	local hb = CFG.aimbot.hitbox
@@ -699,24 +707,40 @@ local function getHitboxPart(rec)
 	return rec.head or rec.root or rec.upperTorso
 end
 
-local function isWorldPointVisible(origin, targetPos, targetChar)
+local function checkRecordVisibility(rec, origin, targetPos, now)
 	if not CFG.aimbot.visibleCheck then
 		return true
 	end
+	if (now - rec.lastVisCheck) < CFG.aimbot.visInterval then
+		return rec.visCached
+	end
+	rec.lastVisCheck = now
 	RAY_FILTER[1] = CAM
 	RAY_FILTER[2] = State.lpChar
 	local dir = targetPos - origin
 	local hit = Workspace:Raycast(origin, dir, RAY_PARAMS)
 	if not hit then
+		rec.visCached = true
 		return true
 	end
-	if targetChar and hit.Instance:IsDescendantOf(targetChar) then
-		return true
-	end
-	return false
+	local targetChar = rec.character
+	local vis = targetChar and hit.Instance:IsDescendantOf(targetChar) or false
+	rec.visCached = vis
+	return vis
 end
 
 function Aimbot.tick()
+	if State.unloaded then
+		return
+	end
+	if not CFG.aimbot.enabled and not CFG.aimbot.silentEnabled then
+		State.activeTargetPlayer = nil
+		State.activeTargetPart = nil
+		State.silentTargetPlayer = nil
+		State.silentTargetPart = nil
+		return
+	end
+
 	CAM = Workspace.CurrentCamera or CAM
 	local vp = CAM.ViewportSize
 	local cx = vp.X * 0.5
@@ -728,10 +752,12 @@ function Aimbot.tick()
 	local aimFovSq = CFG.aimbot.fov * CFG.aimbot.fov
 	local silentFovSq = CFG.aimbot.silentFov * CFG.aimbot.silentFov
 	local leadSec = (State.lastPing * 0.001) + CFG.aimbot.smooth
+	local now = os.clock()
 
 	local bestAimScoreSq = math.huge
 	local bestAimPart = nil
 	local bestAimPlr = nil
+	local bestAimRec = nil
 	local bestAimX = 0
 	local bestAimY = 0
 	local bestAimZ = 0
@@ -739,6 +765,10 @@ function Aimbot.tick()
 	local bestSilentScoreSq = math.huge
 	local bestSilentPart = nil
 	local bestSilentPlr = nil
+	local bestSilentRec = nil
+	local bestSilentX = 0
+	local bestSilentY = 0
+	local bestSilentZ = 0
 
 	for plr, rec in pairs(State.playerRecords) do
 		if not (CFG.aimbot.ignoreTeammates and rec.isTeammate) then
@@ -755,27 +785,28 @@ function Aimbot.tick()
 					local predX = pPos.X + vel.X * leadSec
 					local predY = pPos.Y + vel.Y * leadSec
 					local predZ = pPos.Z + vel.Z * leadSec
-					local sp, onScreen = CAM:WorldToViewportPoint(Vector3.new(predX, predY, predZ))
+					local sp, onScreen = CAM:WorldToViewportPoint(pPos)
 					if onScreen and sp.Z > 0 then
 						local sx = sp.X - cx
 						local sy = sp.Y - cy
 						local sDistSq = sx * sx + sy * sy
-						if sDistSq <= aimFovSq and sDistSq < bestAimScoreSq then
-							if isWorldPointVisible(camPos, Vector3.new(predX, predY, predZ), rec.character) then
-								bestAimScoreSq = sDistSq
-								bestAimPart = part
-								bestAimPlr = plr
-								bestAimX = predX
-								bestAimY = predY
-								bestAimZ = predZ
-							end
+						if CFG.aimbot.enabled and sDistSq <= aimFovSq and sDistSq < bestAimScoreSq then
+							bestAimScoreSq = sDistSq
+							bestAimPart = part
+							bestAimPlr = plr
+							bestAimRec = rec
+							bestAimX = predX
+							bestAimY = predY
+							bestAimZ = predZ
 						end
 						if CFG.aimbot.silentEnabled and sDistSq <= silentFovSq and sDistSq < bestSilentScoreSq then
-							if isWorldPointVisible(camPos, Vector3.new(predX, predY, predZ), rec.character) then
-								bestSilentScoreSq = sDistSq
-								bestSilentPart = part
-								bestSilentPlr = plr
-							end
+							bestSilentScoreSq = sDistSq
+							bestSilentPart = part
+							bestSilentPlr = plr
+							bestSilentRec = rec
+							bestSilentX = predX
+							bestSilentY = predY
+							bestSilentZ = predZ
 						end
 					end
 				end
@@ -783,22 +814,32 @@ function Aimbot.tick()
 		end
 	end
 
-	if bestSilentPlr and State.playerRecords[bestSilentPlr] and State.playerRecords[bestSilentPlr].isTeammate then
+	if bestSilentPart and bestSilentRec and not bestSilentRec.isTeammate then
+		if checkRecordVisibility(bestSilentRec, camPos, bestSilentPart.Position, now) then
+			State.silentTargetPlayer = bestSilentPlr
+			State.silentTargetPart = bestSilentPart
+		else
+			State.silentTargetPlayer = nil
+			State.silentTargetPart = nil
+		end
+	else
 		State.silentTargetPlayer = nil
 		State.silentTargetPart = nil
-	else
-		State.silentTargetPlayer = bestSilentPlr
-		State.silentTargetPart = bestSilentPart
 	end
 
-	if not CFG.aimbot.enabled or not State.holdingAim or not bestAimPart or not bestAimPlr then
+	if not CFG.aimbot.enabled or not State.holdingAim or not bestAimPart or not bestAimPlr or not bestAimRec then
 		State.activeTargetPlayer = nil
 		State.activeTargetPart = nil
 		return
 	end
 
-	local activeRec = State.playerRecords[bestAimPlr]
-	if CFG.aimbot.ignoreTeammates and (not activeRec or activeRec.isTeammate) then
+	if CFG.aimbot.ignoreTeammates and bestAimRec.isTeammate then
+		State.activeTargetPlayer = nil
+		State.activeTargetPart = nil
+		return
+	end
+
+	if not checkRecordVisibility(bestAimRec, camPos, bestAimPart.Position, now) then
 		State.activeTargetPlayer = nil
 		State.activeTargetPart = nil
 		return
@@ -819,13 +860,17 @@ end
 if DrawingAvailable then
 	State.fovCircle = Util.newDrawing("Circle")
 	if State.fovCircle then
-		State.fovCircle.NumSides = 64
+		State.fovCircle.NumSides = 48
 		State.fovCircle.Filled = false
 		State.fovCircle.Thickness = 1.5
 	end
 end
 
 function Esp.tick()
+	if State.unloaded then
+		return
+	end
+
 	CAM = Workspace.CurrentCamera or CAM
 	local vp = CAM.ViewportSize
 	local vpX = vp.X
@@ -837,7 +882,7 @@ function Esp.tick()
 	local maxDistSq = maxDist * maxDist
 
 	if State.fovCircle then
-		local showFov = not State.unloaded and (CFG.aimbot.enabled or CFG.esp.fovCircle)
+		local showFov = CFG.aimbot.enabled or CFG.esp.fovCircle
 		if showFov then
 			State.fovCenterVec = Vector2.new(cx, cy)
 			State.fovCircle.Position = State.fovCenterVec
@@ -849,15 +894,18 @@ function Esp.tick()
 		end
 	end
 
+	if not CFG.esp.enabled then
+		for _, rec in pairs(State.playerRecords) do
+			Esp.hideRecordDrawings(rec)
+		end
+		return
+	end
+
 	State.tracerFromVec = Vector2.new(cx, vpY)
 
 	for _, rec in pairs(State.playerRecords) do
 		local esp = rec.esp
 		if not esp then
-			continue
-		end
-		if State.unloaded or not CFG.esp.enabled then
-			Esp.hideRecordDrawings(rec)
 			continue
 		end
 
@@ -879,21 +927,19 @@ function Esp.tick()
 			continue
 		end
 
-		local headPos = rec.head and rec.head.Position or rPos
-		local topScreen, topVis = CAM:WorldToViewportPoint(Vector3.new(headPos.X, headPos.Y + 0.7, headPos.Z))
-		local botScreen, botVis = CAM:WorldToViewportPoint(Vector3.new(rPos.X, rPos.Y - 2.7, rPos.Z))
-
-		if not (topVis and botVis and topScreen.Z > 0 and botScreen.Z > 0) then
+		local rootScreen, rootVis = CAM:WorldToViewportPoint(rPos)
+		if not (rootVis and rootScreen.Z > 0) then
 			Esp.hideRecordDrawings(rec)
 			continue
 		end
 
-		local h = math.abs(botScreen.Y - topScreen.Y)
-		if h < 8 then h = 8 elseif h > 900 then h = 900 end
+		local scale = 1200 / rootScreen.Z
+		local h = scale * 4.5
+		if h < 10 then h = 10 elseif h > 800 then h = 800 end
 		local w = h * 0.56
 		if w < 10 then w = 10 elseif w > 450 then w = 450 end
-		local left = topScreen.X - w * 0.5
-		local top = topScreen.Y
+		local left = rootScreen.X - w * 0.5
+		local top = rootScreen.Y - h * 0.5
 
 		if CFG.esp.boxes and esp.box then
 			esp.boxPos = Vector2.new(left, top)
@@ -907,7 +953,7 @@ function Esp.tick()
 
 		if CFG.esp.names and esp.name then
 			esp.name.Text = rec.displayName
-			esp.namePos = Vector2.new(topScreen.X, top - 15)
+			esp.namePos = Vector2.new(rootScreen.X, top - 15)
 			esp.name.Position = esp.namePos
 			esp.name.Visible = true
 		elseif esp.name then
@@ -918,7 +964,7 @@ function Esp.tick()
 			local studsInt = math.floor(dSq ^ 0.5)
 			if studsInt > 2000 then studsInt = 2000 end
 			esp.distance.Text = DIST_LUT[studsInt]
-			esp.distPos = Vector2.new(topScreen.X, top + h + 14)
+			esp.distPos = Vector2.new(rootScreen.X, top + h + 4)
 			esp.distance.Position = esp.distPos
 			esp.distance.Visible = true
 		elseif esp.distance then
@@ -948,7 +994,7 @@ function Esp.tick()
 		end
 
 		if CFG.esp.tracers and esp.tracer then
-			esp.tracerTo = Vector2.new(botScreen.X, botScreen.Y)
+			esp.tracerTo = Vector2.new(rootScreen.X, top + h)
 			esp.tracer.From = State.tracerFromVec
 			esp.tracer.To = esp.tracerTo
 			esp.tracer.Visible = true
@@ -995,15 +1041,15 @@ local function ensureFlyRig(root)
 	if not State.flyBodyVel or not State.flyBodyVel.Parent then
 		local bv = Instance.new("BodyVelocity")
 		bv.Name = "PUFFHUB_FlyVel"
-		bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
-		bv.Velocity = Vector3.zero
+		bv.MaxForce = MAX_FORCE_VEC
+		bv.Velocity = VEC3_ZERO
 		bv.Parent = root
 		State.flyBodyVel = bv
 	end
 	if not State.flyBodyGyro or not State.flyBodyGyro.Parent then
 		local bg = Instance.new("BodyGyro")
 		bg.Name = "PUFFHUB_FlyGyro"
-		bg.MaxTorque = Vector3.new(1e5, 1e5, 1e5)
+		bg.MaxTorque = MAX_FORCE_VEC
 		bg.P = 1e4
 		bg.CFrame = root.CFrame
 		bg.Parent = root
@@ -1061,6 +1107,9 @@ function Movement.teleportToNearest()
 end
 
 function Movement.tick()
+	if State.unloaded then
+		return
+	end
 	local char = State.lpChar
 	local hum = State.lpHum
 	local root = State.lpRoot
@@ -1108,7 +1157,7 @@ function Movement.tick()
 			local invMag = (magSq ^ -0.5) * CFG.movement.flySpeed
 			State.flyMoveVec = Vector3.new(mx * invMag, my * invMag, mz * invMag)
 		else
-			State.flyMoveVec = Vector3.zero
+			State.flyMoveVec = VEC3_ZERO
 		end
 		State.flyBodyVel.Velocity = State.flyMoveVec
 		State.flyBodyGyro.CFrame = cf
@@ -1628,7 +1677,7 @@ function GUI.build()
 	end)
 
 	local dragging = false
-	local dragStart = Vector2.zero
+	local dragStart = VEC2_ZERO
 	local startPos = UDim2.fromOffset(24, 24)
 	Util.connect(header.InputBegan, function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 then
