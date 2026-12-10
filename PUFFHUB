@@ -1,4 +1,4 @@
--- PUFFHUB | Roblox / Luau | Rivals Client Suite (1v1 Team Fix + Tight ESP + Drag Fix)
+-- PUFFHUB | Roblox / Luau | Rivals Client Suite (Aimbot + Smoothness + Skins + Drag Fix)
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -115,9 +115,13 @@ local CFG = {
 	skins = {
 		overrideEnabled = false,
 		allEnabled = false,
+		skinIndex = 1,
 		_orig = {
 			description = nil,
-			textures = {},
+			meshTextures = {},
+			specialTextures = {},
+			shirt = nil,
+			pants = nil,
 		},
 		catalog = {
 			bodyIds = {},
@@ -213,7 +217,7 @@ local State = {
 	frameIndex = 1,
 	smoothedFps = 60,
 	connections = {},
-	playerRecords = {}, -- [Player] = record
+	playerRecords = {},
 	lpChar = nil,
 	lpHum = nil,
 	lpRoot = nil,
@@ -232,6 +236,14 @@ local State = {
 -- ============================================================================
 -- UTILITY FUNCTIONS
 -- ============================================================================
+local function isFiniteNumber(n)
+	return type(n) == "number" and n == n and n > -math.huge and n < math.huge
+end
+
+local function isFiniteVec3(v)
+	return typeof(v) == "Vector3" and isFiniteNumber(v.X) and isFiniteNumber(v.Y) and isFiniteNumber(v.Z)
+end
+
 function Util.connect(signal, callback)
 	local conn = signal:Connect(callback)
 	table.insert(State.connections, conn)
@@ -257,7 +269,7 @@ function Util.getPingMs()
 		end
 		return 0
 	end)
-	if ok and type(val) == "number" and val >= 0 then
+	if ok and type(val) == "number" and val >= 0 and val < 10000 then
 		State.lastPing = val
 	end
 	return State.lastPing
@@ -275,7 +287,7 @@ function Util.resolvePlayerFromArg(arg)
 				end
 			end
 		end
-	elseif typeof(arg) == "Vector3" then
+	elseif typeof(arg) == "Vector3" and isFiniteVec3(arg) then
 		local bestPlr = nil
 		local bestDistSq = 36
 		for plr, rec in pairs(State.playerRecords) do
@@ -381,17 +393,14 @@ end
 function Team.classifyPlayer(plr, rec)
 	local isMate = false
 
-	-- 1. Explicit Team objects both non-nil
 	if LP.Team ~= nil and plr.Team ~= nil then
 		isMate = (plr.Team == LP.Team)
 	else
-		-- 2. Explicit Team attributes both non-nil
 		local lpAttr = LP:GetAttribute("Team")
 		local otherAttr = plr:GetAttribute("Team")
 		if lpAttr ~= nil and otherAttr ~= nil then
 			isMate = (lpAttr == otherAttr)
 		else
-			-- 3. Non-neutral BrickColor TeamColor match (avoids false blue in 1v1 / solo modes)
 			local lpTc = LP.TeamColor
 			local otherTc = plr.TeamColor
 			if typeof(lpTc) == "BrickColor" and typeof(otherTc) == "BrickColor" then
@@ -400,7 +409,6 @@ function Team.classifyPlayer(plr, rec)
 				end
 			end
 
-			-- 4. CollectionService team tag on character
 			if not isMate then
 				local char = rec.character
 				local lpChar = State.lpChar
@@ -749,7 +757,7 @@ local function checkRecordVisibility(rec, origin, targetPos, now)
 	return vis
 end
 
-function Aimbot.tick()
+function Aimbot.tick(dt)
 	if State.unloaded then
 		return
 	end
@@ -762,6 +770,9 @@ function Aimbot.tick()
 	end
 
 	CAM = Workspace.CurrentCamera or CAM
+	if not CAM then
+		return
+	end
 	local vp = CAM.ViewportSize
 	local cx = vp.X * 0.5
 	local cy = vp.Y * 0.5
@@ -771,7 +782,7 @@ function Aimbot.tick()
 	local maxDistSq = maxDist * maxDist
 	local aimFovSq = CFG.aimbot.fov * CFG.aimbot.fov
 	local silentFovSq = CFG.aimbot.silentFov * CFG.aimbot.silentFov
-	local leadSec = (State.lastPing * 0.001) + CFG.aimbot.smooth
+	local leadSec = math.clamp(State.lastPing * 0.001, 0, 0.35)
 	local now = os.clock()
 
 	local bestAimScoreSq = math.huge
@@ -793,34 +804,39 @@ function Aimbot.tick()
 			local part = getHitboxPart(rec)
 			if hum and part and hum.Health > 0 and part.Parent then
 				local pPos = part.Position
-				local dx = pPos.X - camPos.X
-				local dy = pPos.Y - camPos.Y
-				local dz = pPos.Z - camPos.Z
-				local dSq = dx * dx + dy * dy + dz * dz
-				if dSq <= maxDistSq then
-					local vel = part.AssemblyLinearVelocity
-					local predX = pPos.X + vel.X * leadSec
-					local predY = pPos.Y + vel.Y * leadSec
-					local predZ = pPos.Z + vel.Z * leadSec
-					local sp, onScreen = CAM:WorldToViewportPoint(pPos)
-					if onScreen and sp.Z > 0 then
-						local sx = sp.X - cx
-						local sy = sp.Y - cy
-						local sDistSq = sx * sx + sy * sy
-						if CFG.aimbot.enabled and sDistSq <= aimFovSq and sDistSq < bestAimScoreSq then
-							bestAimScoreSq = sDistSq
-							bestAimPart = part
-							bestAimPlr = plr
-							bestAimRec = rec
-							bestAimX = predX
-							bestAimY = predY
-							bestAimZ = predZ
+				if isFiniteVec3(pPos) then
+					local dx = pPos.X - camPos.X
+					local dy = pPos.Y - camPos.Y
+					local dz = pPos.Z - camPos.Z
+					local dSq = dx * dx + dy * dy + dz * dz
+					if dSq <= maxDistSq then
+						local vel = part.AssemblyLinearVelocity
+						if not isFiniteVec3(vel) or vel.Magnitude > 250 then
+							vel = VEC3_ZERO
 						end
-						if CFG.aimbot.silentEnabled and sDistSq <= silentFovSq and sDistSq < bestSilentScoreSq then
-							bestSilentScoreSq = sDistSq
-							bestSilentPart = part
-							bestSilentPlr = plr
-							bestSilentRec = rec
+						local predX = pPos.X + vel.X * leadSec
+						local predY = pPos.Y + vel.Y * leadSec
+						local predZ = pPos.Z + vel.Z * leadSec
+						local sp, onScreen = CAM:WorldToViewportPoint(pPos)
+						if onScreen and sp.Z > 0 and isFiniteNumber(sp.X) and isFiniteNumber(sp.Y) then
+							local sx = sp.X - cx
+							local sy = sp.Y - cy
+							local sDistSq = sx * sx + sy * sy
+							if CFG.aimbot.enabled and sDistSq <= aimFovSq and sDistSq < bestAimScoreSq then
+								bestAimScoreSq = sDistSq
+								bestAimPart = part
+								bestAimPlr = plr
+								bestAimRec = rec
+								bestAimX = predX
+								bestAimY = predY
+								bestAimZ = predZ
+							end
+							if CFG.aimbot.silentEnabled and sDistSq <= silentFovSq and sDistSq < bestSilentScoreSq then
+								bestSilentScoreSq = sDistSq
+								bestSilentPart = part
+								bestSilentPlr = plr
+								bestSilentRec = rec
+							end
 						end
 					end
 				end
@@ -828,7 +844,7 @@ function Aimbot.tick()
 		end
 	end
 
-	if bestSilentPart and bestSilentRec and not bestSilentRec.isTeammate then
+	if bestSilentPart and bestSilentRec and not (CFG.aimbot.ignoreTeammates and bestSilentRec.isTeammate) then
 		if checkRecordVisibility(bestSilentRec, camPos, bestSilentPart.Position, now) then
 			State.silentTargetPlayer = bestSilentPlr
 			State.silentTargetPart = bestSilentPart
@@ -841,7 +857,17 @@ function Aimbot.tick()
 		State.silentTargetPart = nil
 	end
 
-	if not CFG.aimbot.enabled or not State.holdingAim or not bestAimPart or not bestAimPlr or not bestAimRec then
+	-- Fallback: if mouse input wasn't caught by InputBegan (e.g. camera/UI sink), check UserInputService directly
+	local aimActive = State.holdingAim
+	if not aimActive and typeof(CFG.aimbot.key) == "EnumItem" then
+		if CFG.aimbot.key.EnumType == Enum.UserInputType then
+			aimActive = UserInputService:IsMouseButtonPressed(CFG.aimbot.key)
+		elseif CFG.aimbot.key.EnumType == Enum.KeyCode then
+			aimActive = UserInputService:IsKeyDown(CFG.aimbot.key)
+		end
+	end
+
+	if not CFG.aimbot.enabled or not aimActive or not bestAimPart or not bestAimPlr or not bestAimRec then
 		State.activeTargetPlayer = nil
 		State.activeTargetPart = nil
 		return
@@ -862,10 +888,32 @@ function Aimbot.tick()
 	State.activeTargetPlayer = bestAimPlr
 	State.activeTargetPart = bestAimPart
 
-	local desired = CFrame.lookAt(camPos, Vector3.new(bestAimX, bestAimY, bestAimZ))
-	local alpha = CFG.aimbot.smooth
-	if alpha < 0.01 then alpha = 0.01 elseif alpha > 1 then alpha = 1 end
-	CAM.CFrame = camCF:Lerp(desired, alpha)
+	local targetVec = Vector3.new(bestAimX, bestAimY, bestAimZ)
+	if not isFiniteVec3(targetVec) then
+		return
+	end
+
+	local desired = CFrame.lookAt(camPos, targetVec)
+	-- Smoothness slider in [0.05..1.0]: 1.0 snaps; lower values smooth frame-rate independently
+	local s = math.clamp(CFG.aimbot.smooth, 0.05, 1.0)
+	local stepDt = math.clamp(dt or (1 / 60), 1 / 240, 0.1)
+	local alpha
+	if s >= 0.99 then
+		alpha = 1
+	else
+		local responsiveness = 4 + (s * 28)
+		alpha = math.clamp(1 - math.exp(-responsiveness * stepDt), 0.01, 1)
+	end
+
+	-- Keep CameraType Scriptable only while actively locking so manual camera works normally otherwise
+	local prevType = CAM.CameraType
+	if prevType == Enum.CameraType.Custom then
+		CAM.CameraType = Enum.CameraType.Scriptable
+		CAM.CFrame = camCF:Lerp(desired, alpha)
+		CAM.CameraType = Enum.CameraType.Custom
+	else
+		CAM.CFrame = camCF:Lerp(desired, alpha)
+	end
 end
 
 -- ============================================================================
@@ -886,6 +934,9 @@ function Esp.tick()
 	end
 
 	CAM = Workspace.CurrentCamera or CAM
+	if not CAM then
+		return
+	end
 	local vp = CAM.ViewportSize
 	local vpX = vp.X
 	local vpY = vp.Y
@@ -955,7 +1006,6 @@ function Esp.tick()
 
 		local h = math.abs(botScreen.Y - topScreen.Y)
 		if h < 8 then h = 8 elseif h > 700 then h = 700 end
-		-- Fitted avatar width (narrower than full-screen box so it hugs torso/limbs)
 		local w = h * 0.44
 		if w < 6 then w = 6 elseif w > 340 then w = 340 end
 		local centerX = (topScreen.X + botScreen.X) * 0.5
@@ -1271,7 +1321,6 @@ function Remote.installHooks()
 		local method = H.getnamecallmethod()
 		if method == "FireServer" or method == "InvokeServer" then
 			local remoteName = typeof(self) == "Instance" and self.Name or ""
-			-- Client-side guard: server may still process raw input; this prevents the hook from sending a shot toward a teammate.
 			if CFG.remote.teammateGuard and isWeaponRemoteName(remoteName) then
 				local firstArg = select(1, ...)
 				local resolvedPlr = Util.resolvePlayerFromArg(firstArg)
@@ -1294,9 +1343,9 @@ function Remote.installHooks()
 			local tPart = State.silentTargetPart
 			local tPlr = State.silentTargetPlayer
 			local tRec = tPlr and State.playerRecords[tPlr]
-			if tPart and tPart.Parent and not (tRec and tRec.isTeammate) then
+			if tPart and tPart.Parent and not (CFG.aimbot.ignoreTeammates and tRec and tRec.isTeammate) then
 				local origin, dir, params = ...
-				if typeof(origin) == "Vector3" and typeof(dir) == "Vector3" then
+				if typeof(origin) == "Vector3" and typeof(dir) == "Vector3" and isFiniteVec3(tPart.Position) then
 					return orig(self, origin, (tPart.Position - origin), params)
 				end
 			end
@@ -1343,9 +1392,9 @@ function Remote.installHooks()
 					local tPart = State.silentTargetPart
 					local tPlr = State.silentTargetPlayer
 					local tRec = tPlr and State.playerRecords[tPlr]
-					if tPart and tPart.Parent and not (tRec and tRec.isTeammate) then
+					if tPart and tPart.Parent and not (CFG.aimbot.ignoreTeammates and tRec and tRec.isTeammate) then
 						local arg1 = select(1, ...)
-						if typeof(arg1) == "Vector3" then
+						if typeof(arg1) == "Vector3" and isFiniteVec3(tPart.Position) then
 							local rest = { select(2, ...) }
 							return oldFn(inst, tPart.Position, table.unpack(rest))
 						end
@@ -1367,36 +1416,106 @@ end
 -- ============================================================================
 -- SKINS-OVERRIDE & SKINS-ALL (LOCAL RENDER ONLY; SERVER IS AUTHORITATIVE)
 -- ============================================================================
+local function addUniqueAssetId(list, id)
+	if type(id) ~= "string" or id == "" then
+		return
+	end
+	for i = 1, #list do
+		if list[i] == id then
+			return
+		end
+	end
+	table.insert(list, id)
+end
+
 function Skins.enumerateCatalog()
 	table.clear(CFG.skins.catalog.bodyIds)
 	table.clear(CFG.skins.catalog.textureIds)
 
 	local function walk(obj)
-		local kids = obj:GetChildren()
+		local ok, kids = pcall(function() return obj:GetChildren() end)
+		if not ok or not kids then
+			return
+		end
 		for i = 1, #kids do
 			local c = kids[i]
-			if c:IsA("MeshPart") and c.TextureID ~= "" then
-				table.insert(CFG.skins.catalog.textureIds, c.TextureID)
-			elseif c:IsA("SpecialMesh") and c.TextureId ~= "" then
-				table.insert(CFG.skins.catalog.textureIds, c.TextureId)
-			elseif c:IsA("Shirt") and c.ShirtTemplate ~= "" then
-				table.insert(CFG.skins.catalog.bodyIds, c.ShirtTemplate)
-			elseif c:IsA("Pants") and c.PantsTemplate ~= "" then
-				table.insert(CFG.skins.catalog.bodyIds, c.PantsTemplate)
+			if c:IsA("MeshPart") then
+				addUniqueAssetId(CFG.skins.catalog.textureIds, c.TextureID)
+			elseif c:IsA("SpecialMesh") then
+				addUniqueAssetId(CFG.skins.catalog.textureIds, c.TextureId)
+			elseif c:IsA("Decal") or c:IsA("Texture") then
+				addUniqueAssetId(CFG.skins.catalog.textureIds, c.Texture)
+			elseif c:IsA("Shirt") then
+				addUniqueAssetId(CFG.skins.catalog.bodyIds, c.ShirtTemplate)
+			elseif c:IsA("Pants") then
+				addUniqueAssetId(CFG.skins.catalog.bodyIds, c.PantsTemplate)
 			end
 			walk(c)
 		end
 	end
+
 	pcall(walk, ReplicatedStorage)
+	if Workspace.CurrentCamera then
+		pcall(walk, Workspace.CurrentCamera)
+	end
+end
+
+local function pickCatalogTexture()
+	local texList = CFG.skins.catalog.textureIds
+	if #texList == 0 then
+		return nil
+	end
+	local idx = math.clamp(math.floor(CFG.skins.skinIndex), 1, #texList)
+	return texList[idx]
+end
+
+local function applyToContainer(container, selectedTex, restoreOnly)
+	if not container then
+		return
+	end
+	local ok, descList = pcall(function() return container:GetDescendants() end)
+	if not ok or not descList then
+		return
+	end
+	for i = 1, #descList do
+		local inst = descList[i]
+		if inst:IsA("MeshPart") then
+			if CFG.skins._orig.meshTextures[inst] == nil then
+				CFG.skins._orig.meshTextures[inst] = inst.TextureID
+			end
+			if restoreOnly or not CFG.skins.overrideEnabled then
+				local origTex = CFG.skins._orig.meshTextures[inst]
+				if origTex ~= nil then
+					pcall(function() inst.TextureID = origTex end)
+				end
+			elseif selectedTex then
+				pcall(function() inst.TextureID = selectedTex end)
+			end
+		elseif inst:IsA("SpecialMesh") then
+			if CFG.skins._orig.specialTextures[inst] == nil then
+				CFG.skins._orig.specialTextures[inst] = inst.TextureId
+			end
+			if restoreOnly or not CFG.skins.overrideEnabled then
+				local origTex = CFG.skins._orig.specialTextures[inst]
+				if origTex ~= nil then
+					pcall(function() inst.TextureId = origTex end)
+				end
+			elseif selectedTex then
+				pcall(function() inst.TextureId = selectedTex end)
+			end
+		end
+	end
 end
 
 function Skins.applyLocal()
-	-- Note: Server is authoritative for inventory/cosmetics; changes here are local client render only.
 	if #CFG.skins.catalog.textureIds == 0 and #CFG.skins.catalog.bodyIds == 0 then
 		Skins.enumerateCatalog()
 	end
+
+	local selectedTex = pickCatalogTexture()
 	local char = State.lpChar
 	local hum = State.lpHum
+
 	if hum and not CFG.skins._orig.description then
 		pcall(function()
 			CFG.skins._orig.description = hum:GetAppliedDescription()
@@ -1404,48 +1523,99 @@ function Skins.applyLocal()
 	end
 
 	if char then
+		if not CFG.skins._orig.shirt then
+			local shirt = char:FindFirstChildOfClass("Shirt")
+			if shirt then
+				CFG.skins._orig.shirt = shirt.ShirtTemplate
+			end
+		end
+		if not CFG.skins._orig.pants then
+			local pants = char:FindFirstChildOfClass("Pants")
+			if pants then
+				CFG.skins._orig.pants = pants.PantsTemplate
+			end
+		end
+
 		for _, item in ipairs(char:GetChildren()) do
-			if item:IsA("Tool") then
-				for _, part in ipairs(item:GetDescendants()) do
-					if part:IsA("MeshPart") then
-						if CFG.skins._orig.textures[part] == nil then
-							CFG.skins._orig.textures[part] = part.TextureID
-						end
-						if CFG.skins.overrideEnabled and #CFG.skins.catalog.textureIds > 0 then
-							part.TextureID = CFG.skins.catalog.textureIds[1]
-						elseif not CFG.skins.overrideEnabled and CFG.skins._orig.textures[part] then
-							part.TextureID = CFG.skins._orig.textures[part]
-						end
-					end
-				end
+			if item:IsA("Tool") or item:IsA("Model") then
+				applyToContainer(item, selectedTex, false)
 			end
 		end
 	end
 
-	if hum and CFG.skins.allEnabled and CFG.skins._orig.description then
-		pcall(function()
-			local desc = CFG.skins._orig.description:Clone()
-			hum:ApplyDescription(desc)
-		end)
+	local bp = LP:FindFirstChildOfClass("Backpack")
+	if bp then
+		for _, item in ipairs(bp:GetChildren()) do
+			if item:IsA("Tool") then
+				applyToContainer(item, selectedTex, false)
+			end
+		end
+	end
+
+	if Workspace.CurrentCamera then
+		applyToContainer(Workspace.CurrentCamera, selectedTex, false)
+	end
+
+	if CFG.skins.allEnabled and char then
+		if #CFG.skins.catalog.bodyIds > 0 then
+			local bodyId = CFG.skins.catalog.bodyIds[((CFG.skins.skinIndex - 1) % #CFG.skins.catalog.bodyIds) + 1]
+			local shirt = char:FindFirstChildOfClass("Shirt")
+			if shirt and bodyId then
+				pcall(function() shirt.ShirtTemplate = bodyId end)
+			end
+		end
+		if hum and CFG.skins._orig.description then
+			pcall(function()
+				local desc = CFG.skins._orig.description:Clone()
+				hum:ApplyDescriptionReset(desc)
+			end)
+		end
 	end
 end
 
 function Skins.restoreOriginals()
 	local char = State.lpChar
 	local hum = State.lpHum
-	if hum and CFG.skins._orig.description then
-		pcall(function()
-			hum:ApplyDescription(CFG.skins._orig.description)
-		end)
-	end
-	for part, tex in pairs(CFG.skins._orig.textures) do
-		if part and part.Parent then
-			pcall(function()
-				part.TextureID = tex
-			end)
+
+	if char then
+		if CFG.skins._orig.shirt then
+			local shirt = char:FindFirstChildOfClass("Shirt")
+			if shirt then
+				pcall(function() shirt.ShirtTemplate = CFG.skins._orig.shirt end)
+			end
+		end
+		if CFG.skins._orig.pants then
+			local pants = char:FindFirstChildOfClass("Pants")
+			if pants then
+				pcall(function() pants.PantsTemplate = CFG.skins._orig.pants end)
+			end
+		end
+		for _, item in ipairs(char:GetChildren()) do
+			if item:IsA("Tool") or item:IsA("Model") then
+				applyToContainer(item, nil, true)
+			end
 		end
 	end
-	table.clear(CFG.skins._orig.textures)
+
+	for part, tex in pairs(CFG.skins._orig.meshTextures) do
+		if part and part.Parent then
+			pcall(function() part.TextureID = tex end)
+		end
+	end
+	for mesh, tex in pairs(CFG.skins._orig.specialTextures) do
+		if mesh and mesh.Parent then
+			pcall(function() mesh.TextureId = tex end)
+		end
+	end
+
+	if hum and CFG.skins._orig.description then
+		pcall(function()
+			hum:ApplyDescriptionReset(CFG.skins._orig.description)
+		end)
+	end
+
+	table.clear(CFG.skins._orig.meshTextures)
+	table.clear(CFG.skins._orig.specialTextures)
 end
 
 -- ============================================================================
@@ -1731,6 +1901,12 @@ function GUI.build()
 		if input.UserInputType == Enum.UserInputType.MouseButton1 then
 			dragging = false
 		end
+	end)
+	Util.connect(UserInputService.WindowFocusReleased, function()
+		dragging = false
+		State.holdingAim = false
+		State.activeTargetPlayer = nil
+		State.activeTargetPart = nil
 	end)
 
 	local tabBar = Instance.new("Frame")
@@ -2108,6 +2284,12 @@ function GUI.build()
 		CFG.skins.allEnabled = v
 		Skins.applyLocal()
 	end)
+	addSlider(skinsPage, "Skin Slot", 1, 32, function() return CFG.skins.skinIndex end, function(v)
+		CFG.skins.skinIndex = math.floor(v + 0.5)
+		if CFG.skins.overrideEnabled or CFG.skins.allEnabled then
+			Skins.applyLocal()
+		end
+	end, "%.0f")
 
 	-- SETTINGS TAB
 	local setPage = pages[6]
@@ -2235,8 +2417,8 @@ end)
 -- ============================================================================
 -- INPUT LISTENERS & UNLOAD PATH
 -- ============================================================================
-Util.connect(UserInputService.InputBegan, function(input, gameProcessed)
-	if State.unloaded or gameProcessed then
+Util.connect(UserInputService.InputBegan, function(input)
+	if State.unloaded then
 		return
 	end
 	if input.UserInputType == CFG.aimbot.key or input.KeyCode == CFG.aimbot.key then
