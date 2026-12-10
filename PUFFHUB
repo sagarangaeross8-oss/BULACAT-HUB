@@ -1,4 +1,4 @@
--- PUFFHUB | Roblox / Luau | Low-Lag Suite (Smooth Aimbot + 0-100 Strength + Touch Passkey + 16-Theme UI)
+-- PUFFHUB | Roblox / Luau | Head-Lock Aimbot (No 100-Strength Snap Bug) + 0-100 Strength + Touch Passkey + 16 Themes
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -91,7 +91,7 @@ local CFG = {
 		names = true,
 		distance = true,
 		healthBar = true,
-		tracers = false, -- off by default for higher FPS
+		tracers = false,
 		skeleton = true,
 		highlight = true,
 		throughWalls = true,
@@ -768,9 +768,9 @@ function Util.refreshAllPlayers(force)
 end
 
 -- ============================================================================
--- THROTTLED LOW-LAG AIMBOT (0-100 STRENGTH) & TOUCH PASSKEY
+-- ALWAYS-HEAD AIMBOT (NO 100-STRENGTH SNAP BUG) & TOUCH PASSKEY
 -- ============================================================================
-local function pickPartFromCharacter(model)
+local function pickHeadPartFromCharacter(model)
 	if not model then
 		return nil, nil
 	end
@@ -778,16 +778,11 @@ local function pickPartFromCharacter(model)
 	if not hum or hum.Health <= 0 then
 		return nil, nil
 	end
-	local hb = CFG.aimbot.hitbox
-	local part = nil
-	if hb == "Head" then
-		part = model:FindFirstChild("Head")
-	elseif hb == "UpperTorso" then
-		part = model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso")
-	elseif hb == "HumanoidRootPart" then
-		part = model:FindFirstChild("HumanoidRootPart")
-	end
-	part = part or model:FindFirstChild("Head") or model:FindFirstChild("HumanoidRootPart") or model:FindFirstChildWhichIsA("BasePart")
+	local part = model:FindFirstChild("Head")
+		or model:FindFirstChild("UpperTorso")
+		or model:FindFirstChild("Torso")
+		or model:FindFirstChild("HumanoidRootPart")
+		or model:FindFirstChildWhichIsA("BasePart")
 	return part, hum
 end
 
@@ -888,7 +883,7 @@ function Aimbot.scanTargets()
 		if not model or model == State.lpChar or not model.Parent then
 			return
 		end
-		local part, hum = pickPartFromCharacter(model)
+		local part, hum = pickHeadPartFromCharacter(model)
 		if not part or not hum or not part.Parent then
 			return
 		end
@@ -1006,13 +1001,10 @@ function Aimbot.applyCameraStep(dt)
 	local rangeFactor = (distStuds < 25) and 1.25 or ((distStuds > 150) and 0.85 or 1.0)
 	local sm = math.clamp(CFG.aimbot.smooth, 0.05, 1.0)
 
-	local alpha
-	if str01 >= 0.99 and sm >= 0.95 then
-		alpha = 1
-	else
-		local baseRate = (4.5 + sm * 38.0) * (0.12 + str01 * 1.95) * rangeFactor
-		alpha = math.clamp(1 - math.exp(-baseRate * stepDt), 0.01, str01)
-	end
+	-- Never hard-snap alpha = 1 so shooting and server hit validation stay uninterrupted at 100 strength
+	local maxAlpha = math.clamp(0.15 + str01 * 0.70, 0.05, 0.85)
+	local baseRate = (5.0 + sm * 36.0) * (0.15 + str01 * 2.10) * rangeFactor
+	local alpha = math.clamp(1 - math.exp(-baseRate * stepDt), 0.01, maxAlpha)
 
 	CAM.CFrame = curCF:Lerp(goalCF, alpha)
 end
@@ -2081,7 +2073,7 @@ function GUI.build()
 	targetLbl.TextColor3 = Color3.fromRGB(170, 185, 212)
 	targetLbl.TextXAlignment = Enum.TextXAlignment.Left
 	targetLbl.TextTruncate = Enum.TextTruncate.AtEnd
-	targetLbl.Text = "AIM: READY  |  STR: 90/100  |  TARGET: NONE"
+	targetLbl.Text = "AIM: HEAD LOCK  |  STR: 90/100  |  TARGET: NONE"
 	targetLbl.Parent = statusStrip
 
 	local tabBar = Instance.new("Frame")
@@ -2443,7 +2435,7 @@ function GUI.build()
 
 	-- AIM TAB
 	local aimPage = pages[1]
-	addSection(aimPage, "Sticky Close & Long Range Aimbot")
+	addSection(aimPage, "Always-Head Aimbot")
 	addToggle(aimPage, "Aimbot Enabled", function() return CFG.aimbot.enabled end, function(v) CFG.aimbot.enabled = v end)
 	addToggle(aimPage, "Sticky Target Lock", function() return CFG.aimbot.stickyLock end, function(v) CFG.aimbot.stickyLock = v end)
 	addToggle(aimPage, "Assist While Firing", function() return CFG.aimbot.assistWhileFiring end, function(v) CFG.aimbot.assistWhileFiring = v end)
@@ -2616,10 +2608,10 @@ function GUI.build()
 
 		local tName = State.activeTargetLabel or (State.activeTargetPlayer and State.activeTargetPlayer.Name)
 		if CFG.aimbot.enabled and tName then
-			targetLbl.Text = string.format("LOCK: %s  |  STR: %.0f  |  FOV: %.0f", tName, CFG.aimbot.strength, CFG.aimbot.fov)
+			targetLbl.Text = string.format("LOCK: %s [HEAD]  |  STR: %.0f  |  FOV: %.0f", tName, CFG.aimbot.strength, CFG.aimbot.fov)
 			targetLbl.TextColor3 = CFG.ui.accent
 		elseif CFG.aimbot.enabled then
-			targetLbl.Text = string.format("AIM: SCANNING  |  STR: %.0f  |  RNG: %.0f", CFG.aimbot.strength, CFG.aimbot.maxDist)
+			targetLbl.Text = string.format("AIM: HEAD LOCK  |  STR: %.0f  |  RNG: %.0f", CFG.aimbot.strength, CFG.aimbot.maxDist)
 			targetLbl.TextColor3 = Color3.fromRGB(170, 185, 212)
 		else
 			targetLbl.Text = "AIM: OFF"
