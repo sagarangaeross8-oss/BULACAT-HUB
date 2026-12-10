@@ -1,10 +1,9 @@
--- PUFFHUB | Roblox / Luau | RIVALS Aimbot + Always-On Spam-Fire Safe + Full ESP, Movement, Remote, Skins & 16 UI Palettes
+-- PUFFHUB | Roblox / Luau | RIVALS Aimbot + Always-On Spam-Fire Safe + Full Working ESP + Remote + 16 UI Palettes
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local CollectionService = game:GetService("CollectionService")
 local Stats = game:GetService("Stats")
 local TweenService = game:GetService("TweenService")
@@ -75,7 +74,7 @@ local CFG = {
 		autoAim = true,
 		assistWhileFiring = true,
 		ignoreTeammates = true,
-		includeDummies = true,
+		includeDummies = false,
 		fov = 175,
 		strength = 80, -- 0 to 100 (AimAssist)
 		maxDist = 2500,
@@ -95,37 +94,10 @@ local CFG = {
 		throughWalls = true,
 		maxDist = 2500,
 	},
-	movement = {
-		speedEnabled = false,
-		walkSpeed = 28,
-		flyEnabled = false,
-		flySpeed = 65,
-		infJump = false,
-		noclip = false,
-		bunnyhop = false,
-		tpKey = Enum.KeyCode.T,
-		flyKey = Enum.KeyCode.F,
-	},
 	remote = {
 		enabled = false,
 		teammateGuard = false,
 		hooks = {},
-	},
-	skins = {
-		overrideEnabled = false,
-		allEnabled = false,
-		skinIndex = 1,
-		_orig = {
-			description = nil,
-			meshTextures = {},
-			specialTextures = {},
-			shirt = nil,
-			pants = nil,
-		},
-		catalog = {
-			bodyIds = {},
-			textureIds = {},
-		},
 	},
 	ui = {
 		accent = Color3.fromRGB(0, 225, 255),
@@ -158,9 +130,7 @@ local Team = {}
 local Hooks = {}
 local Aimbot = {}
 local Esp = {}
-local Movement = {}
 local Remote = {}
-local Skins = {}
 local Toast = {}
 local GUI = {}
 local Dispatcher = {}
@@ -175,8 +145,6 @@ local TOGGLE_OFF_COLOR = Color3.fromRGB(34, 39, 54)
 local NEUTRAL_BRICK_GREY = BrickColor.new("Medium stone grey")
 local NEUTRAL_BRICK_WHITE = BrickColor.new("White")
 local VEC2_ZERO = Vector2.zero
-local VEC3_ZERO = Vector3.zero
-local MAX_FORCE_VEC = Vector3.new(1e5, 1e5, 1e5)
 
 local DIST_LUT = table.create(3001, "0 st")
 for i = 0, 3000 do
@@ -243,9 +211,6 @@ local State = {
 	fovCircle = nil,
 	fovCenterVec = VEC2_ZERO,
 	tracerFromVec = VEC2_ZERO,
-	flyBodyVel = nil,
-	flyBodyGyro = nil,
-	flyMoveVec = VEC3_ZERO,
 	namecallInstalled = false,
 	oldNamecall = nil,
 	hookChain = {},
@@ -645,7 +610,7 @@ end
 
 function Esp.syncAllVisuals()
 	for plr, rec in pairs(State.playerRecords) do
-		if rec.character and #rec.bonePairs == 0 then
+		if rec.character then
 			rec.bonePairs = Util.buildBonePairs(rec.character)
 		end
 		Team.classifyPlayer(plr, rec)
@@ -736,7 +701,7 @@ function Util.addPlayerRecord(plr)
 			if State.playerRecords[plr] == rec and rec.character == char then
 				if not rec.head then rec.head = char:FindFirstChild("Head") end
 				if not rec.root then rec.root = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChildWhichIsA("BasePart") end
-				if #rec.bonePairs == 0 then rec.bonePairs = Util.buildBonePairs(char) end
+				rec.bonePairs = Util.buildBonePairs(char)
 				Team.classifyPlayer(plr, rec)
 			end
 		end)
@@ -880,14 +845,9 @@ local function hasClearLineOfSight(camPos, targetModel, aimPos, myChar)
 	return rayClearToPoint(camPos, aimPos, ignoreList)
 end
 
+-- Auto Aim and Assist While Firing are always active when Aimbot is enabled
 local function isAimEngaged()
-	if CFG.aimbot.autoAim then
-		return true
-	end
-	if State.holdingAim or State.touchPasskeyActive or hasAnyTouch() then
-		return true
-	end
-	if CFG.aimbot.assistWhileFiring and State.firingActive then
+	if CFG.aimbot.autoAim or CFG.aimbot.assistWhileFiring or State.firingActive or State.holdingAim or State.touchPasskeyActive or hasAnyTouch() then
 		return true
 	end
 	local k = CFG.aimbot.key
@@ -942,10 +902,8 @@ function Aimbot.scanTargets()
 	local bestModel = nil
 	local bestLabel = nil
 	local bestTarget = nil
-	local playerNames = {}
 
 	for plr, rec in pairs(State.playerRecords) do
-		playerNames[plr.Name] = true
 		if CFG.aimbot.ignoreTeammates and rec.isTeammate then
 			continue
 		end
@@ -982,36 +940,6 @@ function Aimbot.scanTargets()
 			bestModel = char
 			bestLabel = rec.displayName or plr.Name
 			bestTarget = pPos
-		end
-	end
-
-	if CFG.aimbot.includeDummies then
-		for _, child in ipairs(Workspace:GetChildren()) do
-			if child:IsA("Model") and child ~= State.lpChar and not playerNames[child.Name] then
-				local part, hum = resolveAimPartFromModel(child, nil)
-				if part and hum and part.Parent then
-					local pPos = part.Position
-					if isFiniteVec3(pPos) then
-						local dx = pPos.X - camPos.X
-						local dy = pPos.Y - camPos.Y
-						local dz = pPos.Z - camPos.Z
-						if (dx * dx + dy * dy + dz * dz) <= maxDistSq then
-							local screenPos, onScreen = CAM:WorldToViewportPoint(pPos)
-							if onScreen and screenPos.Z > 0.05 and isFiniteNumber(screenPos.X) and isFiniteNumber(screenPos.Y) then
-								local d = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
-								if d <= bestFovDist and hasClearLineOfSight(camPos, child, pPos, State.lpChar) then
-									bestFovDist = d
-									bestPart = part
-									bestPlr = nil
-									bestModel = child
-									bestLabel = child.Name
-									bestTarget = pPos
-								end
-							end
-						end
-					end
-				end
-			end
 		end
 	end
 
@@ -1052,19 +980,15 @@ function Aimbot.applyCameraStep()
 		return
 	end
 
-	-- Spam-fire protection always active: smooths rapid fire taps without blocking shots
+	-- Spam-fire protection always active: smooths rapid fire taps without blocking shots or hit registration
 	local sinceFire = os.clock() - State.lastFireTime
-	local spamDamp = (sinceFire < 0.03) and 0.75 or 1.0
+	local spamDamp = (sinceFire < 0.03) and 0.65 or 1.0
 
 	local lookGoal = CFrame.lookAt(camPos, targetWorldPos)
 	local closeRangeScale = (dist < 9.0) and math.clamp(dist / 9.0, 0.35, 1.0) or 1.0
-	local alpha = math.clamp((assistPct / 100.0) * 1.15 * closeRangeScale * spamDamp, 0.0, 1.0)
+	local alpha = math.clamp((assistPct / 100.0) * 0.9 * closeRangeScale * spamDamp, 0.0, 0.92)
 
-	if assistPct >= 95.0 and dist >= 9.0 then
-		CAM.CFrame = lookGoal
-	else
-		CAM.CFrame = CAM.CFrame:Lerp(lookGoal, alpha)
-	end
+	CAM.CFrame = CAM.CFrame:Lerp(lookGoal, alpha)
 end
 
 -- ============================================================================
@@ -1283,138 +1207,6 @@ function Esp.tick()
 end
 
 -- ============================================================================
--- MOVEMENT-FLY / MOVEMENT-TELEPORT
--- ============================================================================
-local function ensureFlyRig(root)
-	if not State.flyBodyVel or not State.flyBodyVel.Parent then
-		local bv = Instance.new("BodyVelocity")
-		bv.Name = "PUFFHUB_FlyVel"
-		bv.MaxForce = MAX_FORCE_VEC
-		bv.Velocity = VEC3_ZERO
-		bv.Parent = root
-		State.flyBodyVel = bv
-	end
-	if not State.flyBodyGyro or not State.flyBodyGyro.Parent then
-		local bg = Instance.new("BodyGyro")
-		bg.Name = "PUFFHUB_FlyGyro"
-		bg.MaxTorque = MAX_FORCE_VEC
-		bg.P = 1e4
-		bg.CFrame = root.CFrame
-		bg.Parent = root
-		State.flyBodyGyro = bg
-	end
-end
-
-local function clearFlyRig()
-	if State.flyBodyVel then
-		pcall(function() State.flyBodyVel:Destroy() end)
-		State.flyBodyVel = nil
-	end
-	if State.flyBodyGyro then
-		pcall(function() State.flyBodyGyro:Destroy() end)
-		State.flyBodyGyro = nil
-	end
-end
-
-function Movement.teleportToNearest()
-	local lpRoot = State.lpRoot
-	if not lpRoot or not lpRoot.Parent then
-		return
-	end
-	local rPos = lpRoot.Position
-	local bestDistSq = math.huge
-	local bestX = 0
-	local bestY = 0
-	local bestZ = 0
-	local found = false
-
-	for _, rec in pairs(State.playerRecords) do
-		if not (CFG.aimbot.ignoreTeammates and rec.isTeammate) then
-			local r = rec.root
-			local h = rec.humanoid
-			if r and h and h.Health > 0 and r.Parent then
-				local p = r.Position
-				local dx = p.X - rPos.X
-				local dy = p.Y - rPos.Y
-				local dz = p.Z - rPos.Z
-				local dSq = dx * dx + dy * dy + dz * dz
-				if dSq < bestDistSq then
-					bestDistSq = dSq
-					bestX = p.X
-					bestY = p.Y + 3
-					bestZ = p.Z
-					found = true
-				end
-			end
-		end
-	end
-	if found then
-		lpRoot.CFrame = CFrame.new(bestX, bestY, bestZ)
-		Toast.push("Teleported to nearest target")
-	end
-end
-
-function Movement.tick()
-	if State.unloaded then
-		return
-	end
-	local char = State.lpChar
-	local hum = State.lpHum
-	local root = State.lpRoot
-	if not char or not hum or not root then
-		clearFlyRig()
-		return
-	end
-
-	if CFG.movement.speedEnabled then
-		hum.WalkSpeed = CFG.movement.walkSpeed
-	end
-
-	if CFG.movement.noclip and State.lpParts then
-		local parts = State.lpParts
-		for i = 1, #parts do
-			local p = parts[i]
-			if p:IsA("BasePart") then
-				p.CanCollide = false
-			end
-		end
-	end
-
-	if CFG.movement.bunnyhop and hum.FloorMaterial ~= Enum.Material.Air then
-		if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
-			hum.Jump = true
-		end
-	end
-
-	if CFG.movement.flyEnabled then
-		ensureFlyRig(root)
-		CAM = Workspace.CurrentCamera or CAM
-		local cf = CAM.CFrame
-		local lv = cf.LookVector
-		local rv = cf.RightVector
-		local mx, my, mz = 0, 0, 0
-		if UserInputService:IsKeyDown(Enum.KeyCode.W) then mx = mx + lv.X; my = my + lv.Y; mz = mz + lv.Z end
-		if UserInputService:IsKeyDown(Enum.KeyCode.S) then mx = mx - lv.X; my = my - lv.Y; mz = mz - lv.Z end
-		if UserInputService:IsKeyDown(Enum.KeyCode.A) then mx = mx - rv.X; my = my - rv.Y; mz = mz - rv.Z end
-		if UserInputService:IsKeyDown(Enum.KeyCode.D) then mx = mx + rv.X; my = my + rv.Y; mz = mz + rv.Z end
-		if UserInputService:IsKeyDown(Enum.KeyCode.Space) then my = my + 1 end
-		if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then my = my - 1 end
-
-		local magSq = mx * mx + my * my + mz * mz
-		if magSq > 0 then
-			local invMag = (magSq ^ -0.5) * CFG.movement.flySpeed
-			State.flyMoveVec = Vector3.new(mx * invMag, my * invMag, mz * invMag)
-		else
-			State.flyMoveVec = VEC3_ZERO
-		end
-		State.flyBodyVel.Velocity = State.flyMoveVec
-		State.flyBodyGyro.CFrame = cf
-	else
-		clearFlyRig()
-	end
-end
-
--- ============================================================================
 -- SAFE REMOTE HOOKS (OPT-IN ONLY; NEVER BREAKS NORMAL SHOOTING/DAMAGE)
 -- ============================================================================
 local function isWeaponRemoteName(name)
@@ -1479,211 +1271,6 @@ function Remote.installHooks()
 			end)
 		end)
 	end
-end
-
--- ============================================================================
--- SKINS-OVERRIDE & SKINS-ALL (LOCAL RENDER ONLY; SERVER IS AUTHORITATIVE)
--- ============================================================================
-local function addUniqueAssetId(list, id)
-	if type(id) ~= "string" or id == "" then
-		return
-	end
-	for i = 1, #list do
-		if list[i] == id then
-			return
-		end
-	end
-	table.insert(list, id)
-end
-
-function Skins.enumerateCatalog()
-	table.clear(CFG.skins.catalog.bodyIds)
-	table.clear(CFG.skins.catalog.textureIds)
-
-	local function walk(obj)
-		local ok, kids = pcall(function() return obj:GetChildren() end)
-		if not ok or not kids then
-			return
-		end
-		for i = 1, #kids do
-			local c = kids[i]
-			if c:IsA("MeshPart") then
-				addUniqueAssetId(CFG.skins.catalog.textureIds, c.TextureID)
-			elseif c:IsA("SpecialMesh") then
-				addUniqueAssetId(CFG.skins.catalog.textureIds, c.TextureId)
-			elseif c:IsA("Decal") or c:IsA("Texture") then
-				addUniqueAssetId(CFG.skins.catalog.textureIds, c.Texture)
-			elseif c:IsA("Shirt") then
-				addUniqueAssetId(CFG.skins.catalog.bodyIds, c.ShirtTemplate)
-			elseif c:IsA("Pants") then
-				addUniqueAssetId(CFG.skins.catalog.bodyIds, c.PantsTemplate)
-			end
-			walk(c)
-		end
-	end
-
-	pcall(walk, ReplicatedStorage)
-	if Workspace.CurrentCamera then
-		pcall(walk, Workspace.CurrentCamera)
-	end
-end
-
-local function pickCatalogTexture()
-	local texList = CFG.skins.catalog.textureIds
-	if #texList == 0 then
-		return nil
-	end
-	local idx = math.clamp(math.floor(CFG.skins.skinIndex), 1, #texList)
-	return texList[idx]
-end
-
-local function applyToContainer(container, selectedTex, restoreOnly)
-	if not container then
-		return
-	end
-	local ok, descList = pcall(function() return container:GetDescendants() end)
-	if not ok or not descList then
-		return
-	end
-	for i = 1, #descList do
-		local inst = descList[i]
-		if inst:IsA("MeshPart") then
-			if CFG.skins._orig.meshTextures[inst] == nil then
-				CFG.skins._orig.meshTextures[inst] = inst.TextureID
-			end
-			if restoreOnly or not CFG.skins.overrideEnabled then
-				local origTex = CFG.skins._orig.meshTextures[inst]
-				if origTex ~= nil then
-					pcall(function() inst.TextureID = origTex end)
-				end
-			elseif selectedTex then
-				pcall(function() inst.TextureID = selectedTex end)
-			end
-		elseif inst:IsA("SpecialMesh") then
-			if CFG.skins._orig.specialTextures[inst] == nil then
-				CFG.skins._orig.specialTextures[inst] = inst.TextureId
-			end
-			if restoreOnly or not CFG.skins.overrideEnabled then
-				local origTex = CFG.skins._orig.specialTextures[inst]
-				if origTex ~= nil then
-					pcall(function() inst.TextureId = origTex end)
-				end
-			elseif selectedTex then
-				pcall(function() inst.TextureId = selectedTex end)
-			end
-		end
-	end
-end
-
-function Skins.applyLocal()
-	if #CFG.skins.catalog.textureIds == 0 and #CFG.skins.catalog.bodyIds == 0 then
-		Skins.enumerateCatalog()
-	end
-
-	local selectedTex = pickCatalogTexture()
-	local char = State.lpChar
-	local hum = State.lpHum
-
-	if hum and not CFG.skins._orig.description then
-		pcall(function()
-			CFG.skins._orig.description = hum:GetAppliedDescription()
-		end)
-	end
-
-	if char then
-		if not CFG.skins._orig.shirt then
-			local shirt = char:FindFirstChildOfClass("Shirt")
-			if shirt then
-				CFG.skins._orig.shirt = shirt.ShirtTemplate
-			end
-		end
-		if not CFG.skins._orig.pants then
-			local pants = char:FindFirstChildOfClass("Pants")
-			if pants then
-				CFG.skins._orig.pants = pants.PantsTemplate
-			end
-		end
-
-		for _, item in ipairs(char:GetChildren()) do
-			if item:IsA("Tool") or item:IsA("Model") then
-				applyToContainer(item, selectedTex, false)
-			end
-		end
-	end
-
-	local bp = LP:FindFirstChildOfClass("Backpack")
-	if bp then
-		for _, item in ipairs(bp:GetChildren()) do
-			if item:IsA("Tool") then
-				applyToContainer(item, selectedTex, false)
-			end
-		end
-	end
-
-	if Workspace.CurrentCamera then
-		applyToContainer(Workspace.CurrentCamera, selectedTex, false)
-	end
-
-	if CFG.skins.allEnabled and char then
-		if #CFG.skins.catalog.bodyIds > 0 then
-			local bodyId = CFG.skins.catalog.bodyIds[((CFG.skins.skinIndex - 1) % #CFG.skins.catalog.bodyIds) + 1]
-			local shirt = char:FindFirstChildOfClass("Shirt")
-			if shirt and bodyId then
-				pcall(function() shirt.ShirtTemplate = bodyId end)
-			end
-		end
-		if hum and CFG.skins._orig.description then
-			pcall(function()
-				local desc = CFG.skins._orig.description:Clone()
-				hum:ApplyDescriptionReset(desc)
-			end)
-		end
-	end
-end
-
-function Skins.restoreOriginals()
-	local char = State.lpChar
-	local hum = State.lpHum
-
-	if char then
-		if CFG.skins._orig.shirt then
-			local shirt = char:FindFirstChildOfClass("Shirt")
-			if shirt then
-				pcall(function() shirt.ShirtTemplate = CFG.skins._orig.shirt end)
-			end
-		end
-		if CFG.skins._orig.pants then
-			local pants = char:FindFirstChildOfClass("Pants")
-			if pants then
-				pcall(function() pants.PantsTemplate = CFG.skins._orig.pants end)
-			end
-		end
-		for _, item in ipairs(char:GetChildren()) do
-			if item:IsA("Tool") or item:IsA("Model") then
-				applyToContainer(item, nil, true)
-			end
-		end
-	end
-
-	for part, tex in pairs(CFG.skins._orig.meshTextures) do
-		if part and part.Parent then
-			pcall(function() part.TextureID = tex end)
-		end
-	end
-	for mesh, tex in pairs(CFG.skins._orig.specialTextures) do
-		if mesh and mesh.Parent then
-			pcall(function() mesh.TextureId = tex end)
-		end
-	end
-
-	if hum and CFG.skins._orig.description then
-		pcall(function()
-			hum:ApplyDescriptionReset(CFG.skins._orig.description)
-		end)
-	end
-
-	table.clear(CFG.skins._orig.meshTextures)
-	table.clear(CFG.skins._orig.specialTextures)
 end
 
 -- ============================================================================
@@ -2169,7 +1756,7 @@ function GUI.build()
 	tabBar.Parent = outer
 	Instance.new("UICorner", tabBar).CornerRadius = UDim.new(0, 8)
 
-	local tabNames = { "AIM", "ESP", "MOVE", "REMOTE", "SKINS", "UI" }
+	local tabNames = { "AIM", "ESP", "REMOTE", "UI" }
 	local tabButtons = {}
 	local pages = {}
 	local tabW = (404 - 24) / #tabNames
@@ -2519,11 +2106,8 @@ function GUI.build()
 
 	-- AIM TAB
 	local aimPage = pages[1]
-	addSection(aimPage, "Aimbot (Spam-Fire Safe Always On)")
+	addSection(aimPage, "Aimbot (Auto Aim + Firing Assist + Spam-Fire Always On)")
 	addToggle(aimPage, "Aimbot Enabled", function() return CFG.aimbot.enabled end, function(v) CFG.aimbot.enabled = v end)
-	addToggle(aimPage, "Auto Aim (Phone + PC)", function() return CFG.aimbot.autoAim end, function(v) CFG.aimbot.autoAim = v end)
-	addToggle(aimPage, "Include Dummies", function() return CFG.aimbot.includeDummies end, function(v) CFG.aimbot.includeDummies = v end)
-	addToggle(aimPage, "Assist While Firing", function() return CFG.aimbot.assistWhileFiring end, function(v) CFG.aimbot.assistWhileFiring = v end)
 	addSlider(aimPage, "Aim Strength (0-100)", 0, 100, function() return CFG.aimbot.strength end, function(v) CFG.aimbot.strength = v end, "%.0f")
 	addSlider(aimPage, "FOV Radius", 40, 500, function() return CFG.aimbot.fov end, function(v) CFG.aimbot.fov = v end, "%.0f")
 	addSlider(aimPage, "Range (Studs)", 50, 2500, function() return CFG.aimbot.maxDist end, function(v) CFG.aimbot.maxDist = v end, "%.0f")
@@ -2543,11 +2127,26 @@ function GUI.build()
 			State.fovCircle.Visible = false
 		end
 	end)
-	addToggle(espPage, "Boxes", function() return CFG.esp.boxes end, function(v) CFG.esp.boxes = v end)
-	addToggle(espPage, "Names", function() return CFG.esp.names end, function(v) CFG.esp.names = v end)
-	addToggle(espPage, "Distance", function() return CFG.esp.distance end, function(v) CFG.esp.distance = v end)
-	addToggle(espPage, "Health Bar", function() return CFG.esp.healthBar end, function(v) CFG.esp.healthBar = v end)
-	addToggle(espPage, "Tracers", function() return CFG.esp.tracers end, function(v) CFG.esp.tracers = v end)
+	addToggle(espPage, "Boxes", function() return CFG.esp.boxes end, function(v)
+		CFG.esp.boxes = v
+		Esp.syncAllVisuals()
+	end)
+	addToggle(espPage, "Names", function() return CFG.esp.names end, function(v)
+		CFG.esp.names = v
+		Esp.syncAllVisuals()
+	end)
+	addToggle(espPage, "Distance", function() return CFG.esp.distance end, function(v)
+		CFG.esp.distance = v
+		Esp.syncAllVisuals()
+	end)
+	addToggle(espPage, "Health Bar", function() return CFG.esp.healthBar end, function(v)
+		CFG.esp.healthBar = v
+		Esp.syncAllVisuals()
+	end)
+	addToggle(espPage, "Tracers", function() return CFG.esp.tracers end, function(v)
+		CFG.esp.tracers = v
+		Esp.syncAllVisuals()
+	end)
 	addToggle(espPage, "Skeleton", function() return CFG.esp.skeleton end, function(v)
 		CFG.esp.skeleton = v
 		if v then
@@ -2557,6 +2156,7 @@ function GUI.build()
 				end
 			end
 		end
+		Esp.syncAllVisuals()
 	end)
 	addToggle(espPage, "Body Highlight", function() return CFG.esp.highlight end, function(v)
 		CFG.esp.highlight = v
@@ -2567,49 +2167,14 @@ function GUI.build()
 		Esp.syncAllVisuals()
 	end)
 
-	-- MOVE TAB
-	local movePage = pages[3]
-	addSection(movePage, "Mobility")
-	addToggle(movePage, "Speed Hack", function() return CFG.movement.speedEnabled end, function(v) CFG.movement.speedEnabled = v end)
-	addSlider(movePage, "WalkSpeed", 16, 120, function() return CFG.movement.walkSpeed end, function(v) CFG.movement.walkSpeed = v end, "%.0f")
-	addToggle(movePage, "Fly", function() return CFG.movement.flyEnabled end, function(v)
-		CFG.movement.flyEnabled = v
-		if not v then
-			clearFlyRig()
-		end
-	end)
-	addSlider(movePage, "Fly Speed", 16, 200, function() return CFG.movement.flySpeed end, function(v) CFG.movement.flySpeed = v end, "%.0f")
-	addToggle(movePage, "Infinite Jump", function() return CFG.movement.infJump end, function(v) CFG.movement.infJump = v end)
-	addToggle(movePage, "Noclip", function() return CFG.movement.noclip end, function(v) CFG.movement.noclip = v end)
-	addToggle(movePage, "Bunnyhop", function() return CFG.movement.bunnyhop end, function(v) CFG.movement.bunnyhop = v end)
-	addKeybind(movePage, "TP Nearest Key", function() return CFG.movement.tpKey end, function(v) CFG.movement.tpKey = v end)
-
 	-- REMOTE TAB
-	local remPage = pages[4]
+	local remPage = pages[3]
 	addSection(remPage, "Remotes & Guards")
 	addToggle(remPage, "Arg Rewrite", function() return CFG.remote.enabled end, function(v) CFG.remote.enabled = v end)
 	addToggle(remPage, "Teammate Guard", function() return CFG.remote.teammateGuard end, function(v) CFG.remote.teammateGuard = v end)
 
-	-- SKINS TAB
-	local skinsPage = pages[5]
-	addSection(skinsPage, "Cosmetics (Local Render)")
-	addToggle(skinsPage, "Weapon Texture Override", function() return CFG.skins.overrideEnabled end, function(v)
-		CFG.skins.overrideEnabled = v
-		Skins.applyLocal()
-	end)
-	addToggle(skinsPage, "All Cosmetics Set", function() return CFG.skins.allEnabled end, function(v)
-		CFG.skins.allEnabled = v
-		Skins.applyLocal()
-	end)
-	addSlider(skinsPage, "Skin Slot", 1, 32, function() return CFG.skins.skinIndex end, function(v)
-		CFG.skins.skinIndex = math.floor(v + 0.5)
-		if CFG.skins.overrideEnabled or CFG.skins.allEnabled then
-			Skins.applyLocal()
-		end
-	end, "%.0f")
-
 	-- UI TAB (16 Multi-Color Palettes)
-	local setPage = pages[6]
+	local setPage = pages[4]
 	addSection(setPage, "16 Multi-Color Palettes")
 	local swatchRow = Instance.new("Frame")
 	swatchRow.Size = UDim2.new(1, -6, 0, 140)
@@ -2707,7 +2272,7 @@ function GUI.build()
 			targetLbl.Text = string.format("LOCK: %s [%s]  |  STR: %.0f", tName, CFG.aimbot.hitbox, CFG.aimbot.strength)
 			targetLbl.TextColor3 = CFG.ui.accent
 		elseif CFG.aimbot.enabled then
-			targetLbl.Text = string.format("AIM: %s + %s  |  STR: %.0f", CFG.aimbot.autoAim and "AUTO" or "MANUAL", CFG.aimbot.hitbox, CFG.aimbot.strength)
+			targetLbl.Text = string.format("AIM: AUTO + %s  |  STR: %.0f", CFG.aimbot.hitbox, CFG.aimbot.strength)
 			targetLbl.TextColor3 = Color3.fromRGB(170, 185, 212)
 		else
 			targetLbl.Text = "AIM: OFF"
@@ -2755,7 +2320,6 @@ end
 Dispatcher.register("AimbotScan", Aimbot.scanTargets)
 Dispatcher.register("AimbotCamera", Aimbot.applyCameraStep)
 Dispatcher.register("Esp", Esp.tick)
-Dispatcher.register("Movement", Movement.tick)
 Dispatcher.register("Stats", function(dt)
 	if GUI.refreshStats then
 		GUI.refreshStats(dt)
@@ -2775,31 +2339,13 @@ Util.connect(UserInputService.InputBegan, function(input)
 	end
 	if input.UserInputType == Enum.UserInputType.Touch then
 		State.activeTouches[input] = true
-		if CFG.aimbot.assistWhileFiring then
-			State.lastFireTime = os.clock()
-		end
+		State.lastFireTime = os.clock()
 		if CFG.aimbot.key == Enum.UserInputType.Touch then
 			State.touchPasskeyActive = true
 		end
 	end
 	if matchesConfiguredKey(input) then
 		State.holdingAim = true
-	end
-	if input.KeyCode == CFG.movement.tpKey then
-		Movement.teleportToNearest()
-	end
-	if input.KeyCode == CFG.movement.flyKey then
-		CFG.movement.flyEnabled = not CFG.movement.flyEnabled
-		if not CFG.movement.flyEnabled then
-			clearFlyRig()
-		end
-		Toast.push("Fly: " .. (CFG.movement.flyEnabled and "ON" or "OFF"))
-	end
-	if input.KeyCode == Enum.KeyCode.Space and CFG.movement.infJump then
-		local hum = State.lpHum
-		if hum then
-			hum:ChangeState(Enum.HumanoidStateType.Jumping)
-		end
 	end
 end)
 
@@ -2860,9 +2406,6 @@ Util.connect(LP.CharacterAdded, function(char)
 		return
 	end
 	Util.refreshLocalCharacter(char)
-	if CFG.skins.overrideEnabled or CFG.skins.allEnabled then
-		Skins.applyLocal()
-	end
 end)
 
 GENV.PUFFHUB_UNLOAD = function()
@@ -2876,9 +2419,7 @@ GENV.PUFFHUB_UNLOAD = function()
 	table.clear(State.activeTouches)
 	State.desiredAimPos = nil
 
-	clearFlyRig()
 	Hooks.drain()
-	Skins.restoreOriginals()
 
 	for plr in pairs(State.playerRecords) do
 		Util.removePlayerRecord(plr)
