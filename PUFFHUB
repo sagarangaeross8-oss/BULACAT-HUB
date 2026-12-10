@@ -1,4 +1,4 @@
--- PUFFHUB | Roblox / Luau | Rivals Client Suite (Freeze-Free Build)
+-- PUFFHUB | Roblox / Luau | Rivals Client Suite (1v1 Team Fix + Tight ESP + Drag Fix)
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -73,13 +73,13 @@ local CFG = {
 	aimbot = {
 		enabled = true,
 		ignoreTeammates = true,
-		visibleCheck = true,
+		visibleCheck = false,
 		visInterval = 0.12,
-		silentEnabled = false,
-		silentFov = 110,
-		fov = 140,
-		smooth = 0.22,
-		maxDist = 500,
+		silentEnabled = true,
+		silentFov = 130,
+		fov = 150,
+		smooth = 0.25,
+		maxDist = 600,
 		hitbox = "Head",
 		key = Enum.UserInputType.MouseButton2,
 	},
@@ -91,7 +91,7 @@ local CFG = {
 		distance = true,
 		healthBar = true,
 		tracers = false,
-		skeleton = false,
+		skeleton = true,
 		highlight = true,
 		throughWalls = true,
 		maxDist = 1000,
@@ -157,6 +157,8 @@ local HOSTILE_COLOR = Color3.fromRGB(255, 40, 40)
 local TEAMMATE_COLOR = Color3.fromRGB(60, 130, 255)
 local HP_FILL_COLOR = Color3.fromRGB(65, 245, 120)
 local TOGGLE_OFF_COLOR = Color3.fromRGB(45, 50, 64)
+local NEUTRAL_BRICK_GREY = BrickColor.new("Medium stone grey")
+local NEUTRAL_BRICK_WHITE = BrickColor.new("White")
 local VEC2_ZERO = Vector2.zero
 local VEC3_ZERO = Vector3.zero
 local MAX_FORCE_VEC = Vector3.new(1e5, 1e5, 1e5)
@@ -344,7 +346,7 @@ function Hooks.count()
 end
 
 -- ============================================================================
--- TEAM CLASSIFICATION & HIGHLIGHT POOLING (NO PER-FRAME CLASSIFICATION)
+-- TEAM CLASSIFICATION & HIGHLIGHT POOLING (1V1 / FFA / TEAM ACCURATE)
 -- ============================================================================
 function Team.ensureHighlight(rec)
 	if rec.highlight then
@@ -379,28 +381,36 @@ end
 function Team.classifyPlayer(plr, rec)
 	local isMate = false
 
+	-- 1. Explicit Team objects both non-nil
 	if LP.Team ~= nil and plr.Team ~= nil then
 		isMate = (plr.Team == LP.Team)
 	else
+		-- 2. Explicit Team attributes both non-nil
 		local lpAttr = LP:GetAttribute("Team")
 		local otherAttr = plr:GetAttribute("Team")
 		if lpAttr ~= nil and otherAttr ~= nil then
 			isMate = (lpAttr == otherAttr)
 		else
-			if typeof(LP.TeamColor) == "BrickColor" and typeof(plr.TeamColor) == "BrickColor" then
-				isMate = (plr.TeamColor == LP.TeamColor)
-			else
+			-- 3. Non-neutral BrickColor TeamColor match (avoids false blue in 1v1 / solo modes)
+			local lpTc = LP.TeamColor
+			local otherTc = plr.TeamColor
+			if typeof(lpTc) == "BrickColor" and typeof(otherTc) == "BrickColor" then
+				if lpTc ~= NEUTRAL_BRICK_GREY and lpTc ~= NEUTRAL_BRICK_WHITE and otherTc == lpTc then
+					isMate = true
+				end
+			end
+
+			-- 4. CollectionService team tag on character
+			if not isMate then
 				local char = rec.character
 				local lpChar = State.lpChar
-				if char and LP.Team then
-					if CollectionService:HasTag(char, "Team_" .. LP.Team.Name) then
-						isMate = true
-					end
-				end
-				if not isMate and char and lpChar then
+				if char and LP.Team and CollectionService:HasTag(char, "Team_" .. LP.Team.Name) then
+					isMate = true
+				elseif char and lpChar then
 					local tags = CollectionService:GetTags(char)
 					for i = 1, #tags do
-						if CollectionService:HasTag(lpChar, tags[i]) then
+						local tag = tags[i]
+						if string.sub(tag, 1, 5) == "Team_" and CollectionService:HasTag(lpChar, tag) then
 							isMate = true
 							break
 						end
@@ -415,14 +425,16 @@ function Team.classifyPlayer(plr, rec)
 
 	local color = isMate and TEAMMATE_COLOR or HOSTILE_COLOR
 	if rec.esp then
-		rec.esp.box.Color = color
-		rec.esp.name.Color = color
-		rec.esp.distance.Color = color
-		rec.esp.healthOutline.Color = color
-		rec.esp.tracer.Color = color
+		if rec.esp.box then rec.esp.box.Color = color end
+		if rec.esp.name then rec.esp.name.Color = color end
+		if rec.esp.distance then rec.esp.distance.Color = color end
+		if rec.esp.healthOutline then rec.esp.healthOutline.Color = color end
+		if rec.esp.tracer then rec.esp.tracer.Color = color end
 		local bones = rec.esp.bones
 		for i = 1, #bones do
-			bones[i].Color = color
+			if bones[i] then
+				bones[i].Color = color
+			end
 		end
 	end
 
@@ -442,7 +454,15 @@ function Team.bindTeamListeners(plr, rec)
 	local propConn = plr:GetPropertyChangedSignal("Team"):Connect(function()
 		rec.dirty = true
 	end)
+	local attrConn = plr:GetAttributeChangedSignal("Team"):Connect(function()
+		rec.dirty = true
+	end)
+	local tcConn = plr:GetPropertyChangedSignal("TeamColor"):Connect(function()
+		rec.dirty = true
+	end)
 	table.insert(rec.conns, propConn)
+	table.insert(rec.conns, attrConn)
+	table.insert(rec.conns, tcConn)
 
 	if plr.Team then
 		local teamConn = plr.Team.Changed:Connect(function()
@@ -475,7 +495,7 @@ function Esp.createPoolForRecord(rec)
 
 	local box = Util.newDrawing("Square")
 	if box then
-		box.Thickness = 1.5
+		box.Thickness = 1.4
 		box.Filled = false
 	end
 
@@ -693,7 +713,7 @@ function Util.refreshAllPlayers(force)
 end
 
 -- ============================================================================
--- AIMBOT-PREDICT & SILENT AIM (THROTTLED VISIBILITY, ZERO PER-FRAME ALLOCS)
+-- AIMBOT-PREDICT & SILENT AIM
 -- ============================================================================
 local function getHitboxPart(rec)
 	local hb = CFG.aimbot.hitbox
@@ -766,9 +786,6 @@ function Aimbot.tick()
 	local bestSilentPart = nil
 	local bestSilentPlr = nil
 	local bestSilentRec = nil
-	local bestSilentX = 0
-	local bestSilentY = 0
-	local bestSilentZ = 0
 
 	for plr, rec in pairs(State.playerRecords) do
 		if not (CFG.aimbot.ignoreTeammates and rec.isTeammate) then
@@ -804,9 +821,6 @@ function Aimbot.tick()
 							bestSilentPart = part
 							bestSilentPlr = plr
 							bestSilentRec = rec
-							bestSilentX = predX
-							bestSilentY = predY
-							bestSilentZ = predZ
 						end
 					end
 				end
@@ -855,7 +869,7 @@ function Aimbot.tick()
 end
 
 -- ============================================================================
--- ESP-DEPTH, ESP-SKELETON & FOV CIRCLE (ZERO PER-FRAME ALLOCATIONS)
+-- ESP-DEPTH (TIGHT AVATAR BOX), ESP-SKELETON & FOV CIRCLE
 -- ============================================================================
 if DrawingAvailable then
 	State.fovCircle = Util.newDrawing("Circle")
@@ -927,19 +941,26 @@ function Esp.tick()
 			continue
 		end
 
-		local rootScreen, rootVis = CAM:WorldToViewportPoint(rPos)
-		if not (rootVis and rootScreen.Z > 0) then
+		local head = rec.head
+		local topWorld = head and (head.Position + Vector3.new(0, head.Size.Y * 0.65, 0)) or (rPos + Vector3.new(0, 2.2, 0))
+		local botWorld = Vector3.new(rPos.X, rPos.Y - 2.6, rPos.Z)
+
+		local topScreen, topVis = CAM:WorldToViewportPoint(topWorld)
+		local botScreen, botVis = CAM:WorldToViewportPoint(botWorld)
+
+		if not (topVis and botVis and topScreen.Z > 0 and botScreen.Z > 0) then
 			Esp.hideRecordDrawings(rec)
 			continue
 		end
 
-		local scale = 1200 / rootScreen.Z
-		local h = scale * 4.5
-		if h < 10 then h = 10 elseif h > 800 then h = 800 end
-		local w = h * 0.56
-		if w < 10 then w = 10 elseif w > 450 then w = 450 end
-		local left = rootScreen.X - w * 0.5
-		local top = rootScreen.Y - h * 0.5
+		local h = math.abs(botScreen.Y - topScreen.Y)
+		if h < 8 then h = 8 elseif h > 700 then h = 700 end
+		-- Fitted avatar width (narrower than full-screen box so it hugs torso/limbs)
+		local w = h * 0.44
+		if w < 6 then w = 6 elseif w > 340 then w = 340 end
+		local centerX = (topScreen.X + botScreen.X) * 0.5
+		local left = centerX - w * 0.5
+		local top = topScreen.Y
 
 		if CFG.esp.boxes and esp.box then
 			esp.boxPos = Vector2.new(left, top)
@@ -953,7 +974,7 @@ function Esp.tick()
 
 		if CFG.esp.names and esp.name then
 			esp.name.Text = rec.displayName
-			esp.namePos = Vector2.new(rootScreen.X, top - 15)
+			esp.namePos = Vector2.new(centerX, top - 15)
 			esp.name.Position = esp.namePos
 			esp.name.Visible = true
 		elseif esp.name then
@@ -964,7 +985,7 @@ function Esp.tick()
 			local studsInt = math.floor(dSq ^ 0.5)
 			if studsInt > 2000 then studsInt = 2000 end
 			esp.distance.Text = DIST_LUT[studsInt]
-			esp.distPos = Vector2.new(rootScreen.X, top + h + 4)
+			esp.distPos = Vector2.new(centerX, top + h + 3)
 			esp.distance.Position = esp.distPos
 			esp.distance.Visible = true
 		elseif esp.distance then
@@ -975,7 +996,7 @@ function Esp.tick()
 			local maxHp = hum.MaxHealth > 0 and hum.MaxHealth or 100
 			local ratio = hum.Health / maxHp
 			if ratio < 0 then ratio = 0 elseif ratio > 1 then ratio = 1 end
-			local barX = left - 6
+			local barX = left - 5
 			esp.hpOutPos = Vector2.new(barX, top)
 			esp.hpOutSize = Vector2.new(3, h)
 			esp.healthOutline.Position = esp.hpOutPos
@@ -994,7 +1015,7 @@ function Esp.tick()
 		end
 
 		if CFG.esp.tracers and esp.tracer then
-			esp.tracerTo = Vector2.new(rootScreen.X, top + h)
+			esp.tracerTo = Vector2.new(centerX, top + h)
 			esp.tracer.From = State.tracerFromVec
 			esp.tracer.To = esp.tracerTo
 			esp.tracer.Visible = true
@@ -1035,7 +1056,7 @@ function Esp.tick()
 end
 
 -- ============================================================================
--- MOVEMENT-FLY / MOVEMENT-TELEPORT (ZERO PER-FRAME ALLOCATIONS)
+-- MOVEMENT-FLY / MOVEMENT-TELEPORT
 -- ============================================================================
 local function ensureFlyRig(root)
 	if not State.flyBodyVel or not State.flyBodyVel.Parent then
@@ -1576,6 +1597,7 @@ function GUI.build()
 	outer.Position = UDim2.fromOffset(24, 24)
 	outer.BackgroundColor3 = Color3.fromRGB(15, 17, 23)
 	outer.BorderSizePixel = 0
+	outer.Active = true
 	outer.Parent = gui
 
 	Instance.new("UICorner", outer).CornerRadius = UDim.new(0, 12)
@@ -1625,6 +1647,7 @@ function GUI.build()
 	header.Size = UDim2.new(1, -24, 0, 32)
 	header.Position = UDim2.fromOffset(12, 12)
 	header.BackgroundTransparency = 1
+	header.Active = true
 	header.Parent = outer
 
 	local titleLbl = Instance.new("TextLabel")
@@ -1681,6 +1704,13 @@ function GUI.build()
 	local startPos = UDim2.fromOffset(24, 24)
 	Util.connect(header.InputBegan, function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			dragging = true
+			dragStart = input.Position
+			startPos = outer.Position
+		end
+	end)
+	Util.connect(outer.InputBegan, function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 and input.Position.Y <= (outer.AbsolutePosition.Y + 48) then
 			dragging = true
 			dragStart = input.Position
 			startPos = outer.Position
